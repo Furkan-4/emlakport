@@ -10,9 +10,9 @@ RUN npm run build
 FROM php:8.2-cli-alpine
 WORKDIR /app
 
-# SQLite ve MySQL PDO sürücülerini etkinleştir
-RUN apk add --no-cache sqlite-dev \
-    && docker-php-ext-install pdo pdo_sqlite pdo_mysql
+# SQLite, MySQL ve PostgreSQL (Supabase / Render Postgres) PDO sürücülerini etkinleştir
+RUN apk add --no-cache sqlite-dev postgresql-dev \
+    && docker-php-ext-install pdo pdo_sqlite pdo_mysql pdo_pgsql
 
 # PHP dosya yükleme limitleri
 RUN { \
