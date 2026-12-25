@@ -4,41 +4,58 @@
       <RouterLink to="/panel/ilanlar" class="btn btn--ikincil btn--kucuk">← İlanlarım</RouterLink>
     </template>
 
-    <div v-if="genelHata" class="hata-alert mb-3">⚠️ {{ genelHata }}</div>
+    <div v-if="genelHata" ref="hataKutusu" class="hata-alert mb-3">
+      ⚠️ {{ genelHata }}
+    </div>
 
-    <form @submit.prevent="kaydet" enctype="multipart/form-data">
+    <form @submit.prevent="kaydet" novalidate>
       <div class="ilan-form-grid">
         <!-- Sol: Form Alanları -->
         <div>
-          <!-- Temel Bilgiler -->
+          <!-- 1. Temel Bilgiler -->
           <div class="detay-kutu">
-            <h2 class="detay-kutu__baslik">Temel Bilgiler</h2>
+            <h2 class="detay-kutu__baslik">
+              <span class="bolum-no">1</span> Temel Bilgiler
+            </h2>
 
             <div class="form-grup">
-              <label>İlan Başlığı <span style="color:red">*</span></label>
+              <label for="baslik">İlan Başlığı <span style="color:var(--kirmizi)">*</span></label>
               <input
+                id="baslik"
                 type="text"
                 :class="['form-input', { hata: hatalar.baslik }]"
                 v-model="form.baslik"
-                placeholder="Örn: Kadıköy'de 3+1 Deniz Manzaralı Daire"
+                placeholder="Örn: Kadıköy Moda'da 3+1 Deniz Manzaralı Daire"
                 maxlength="255"
+                @input="hatalar.baslik = ''"
               />
-              <span class="form-hata-mesaj">{{ hatalar.baslik }}</span>
+              <span v-if="hatalar.baslik" class="form-hata-mesaj">{{ hatalar.baslik }}</span>
             </div>
 
             <div class="form-satir">
               <div class="form-grup">
-                <label>İlan Türü <span style="color:red">*</span></label>
-                <select :class="['form-select', { hata: hatalar.tur }]" v-model="form.tur">
+                <label for="tur">İlan Türü <span style="color:var(--kirmizi)">*</span></label>
+                <select
+                  id="tur"
+                  :class="['form-select', { hata: hatalar.tur }]"
+                  v-model="form.tur"
+                  @change="hatalar.tur = ''"
+                >
                   <option value="">Seçiniz</option>
                   <option value="satilik">Satılık</option>
                   <option value="kiralik">Kiralık</option>
                 </select>
-                <span class="form-hata-mesaj">{{ hatalar.tur }}</span>
+                <span v-if="hatalar.tur" class="form-hata-mesaj">{{ hatalar.tur }}</span>
               </div>
+
               <div class="form-grup">
-                <label>Mülk Tipi <span style="color:red">*</span></label>
-                <select :class="['form-select', { hata: hatalar.mulk_tipi }]" v-model="form.mulk_tipi">
+                <label for="mulk_tipi">Mülk Tipi <span style="color:var(--kirmizi)">*</span></label>
+                <select
+                  id="mulk_tipi"
+                  :class="['form-select', { hata: hatalar.mulk_tipi }]"
+                  v-model="form.mulk_tipi"
+                  @change="hatalar.mulk_tipi = ''"
+                >
                   <option value="">Seçiniz</option>
                   <option value="daire">Daire</option>
                   <option value="villa">Villa</option>
@@ -47,95 +64,113 @@
                   <option value="mustakil">Müstakil Ev</option>
                   <option value="yazlik">Yazlık</option>
                 </select>
-                <span class="form-hata-mesaj">{{ hatalar.mulk_tipi }}</span>
+                <span v-if="hatalar.mulk_tipi" class="form-hata-mesaj">{{ hatalar.mulk_tipi }}</span>
               </div>
             </div>
 
             <div class="form-grup">
-              <label>Fiyat (₺) <span style="color:red">*</span></label>
+              <label for="fiyat">Fiyat (₺) <span style="color:var(--kirmizi)">*</span></label>
               <input
+                id="fiyat"
                 type="number"
                 :class="['form-input', { hata: hatalar.fiyat }]"
                 v-model="form.fiyat"
                 placeholder="Örn: 8500000"
                 min="0"
+                @input="hatalar.fiyat = ''"
               />
-              <span class="form-hata-mesaj">{{ hatalar.fiyat }}</span>
+              <span v-if="fiyatOnizleme" class="form-ipucu" style="color:var(--mavi); font-weight:700;">
+                Görünüm: {{ fiyatOnizleme }}
+              </span>
+              <span v-if="hatalar.fiyat" class="form-hata-mesaj">{{ hatalar.fiyat }}</span>
             </div>
 
             <div class="form-grup">
-              <label>Açıklama <span style="color:red">*</span></label>
+              <label for="aciklama">Açıklama <span style="color:var(--kirmizi)">*</span></label>
               <textarea
+                id="aciklama"
                 :class="['form-textarea', { hata: hatalar.aciklama }]"
                 v-model="form.aciklama"
                 placeholder="Mülk hakkında detaylı bilgi, ulaşım, çevre özellikleri..."
-                rows="6"
+                rows="5"
+                @input="hatalar.aciklama = ''"
               ></textarea>
-              <span class="form-hata-mesaj">{{ hatalar.aciklama }}</span>
+              <span v-if="hatalar.aciklama" class="form-hata-mesaj">{{ hatalar.aciklama }}</span>
             </div>
           </div>
 
-          <!-- Konum Bilgileri -->
+          <!-- 2. Konum Bilgileri & Harita -->
           <div class="detay-kutu" style="margin-top:20px;">
-            <h2 class="detay-kutu__baslik">Konum Bilgileri</h2>
+            <h2 class="detay-kutu__baslik">
+              <span class="bolum-no">2</span> Konum & Harita
+            </h2>
 
             <div class="form-satir">
               <div class="form-grup">
-                <label>Şehir <span style="color:red">*</span></label>
+                <label for="sehir">Şehir <span style="color:var(--kirmizi)">*</span></label>
                 <input
+                  id="sehir"
                   type="text"
+                  list="sehir-listesi"
                   :class="['form-input', { hata: hatalar.sehir }]"
                   v-model="form.sehir"
                   placeholder="İstanbul"
+                  @input="hatalar.sehir = ''"
+                  @change="sehirSecildi"
                 />
-                <span class="form-hata-mesaj">{{ hatalar.sehir }}</span>
+                <datalist id="sehir-listesi">
+                  <option v-for="s in Object.keys(sehirMerkezleri)" :key="s" :value="s" />
+                </datalist>
+                <span v-if="hatalar.sehir" class="form-hata-mesaj">{{ hatalar.sehir }}</span>
               </div>
               <div class="form-grup">
-                <label>İlçe</label>
-                <input type="text" class="form-input" v-model="form.ilce" placeholder="Kadıköy" />
-              </div>
-            </div>
-
-            <div class="form-satir">
-              <div class="form-grup">
-                <label>Mahalle</label>
-                <input type="text" class="form-input" v-model="form.mahalle" placeholder="Moda Mahallesi" />
-              </div>
-              <div class="form-grup">
-                <label>Açık Adres</label>
-                <input type="text" class="form-input" v-model="form.adres" placeholder="Cadde / Sokak" />
+                <label for="ilce">İlçe</label>
+                <input id="ilce" type="text" class="form-input" v-model="form.ilce" placeholder="Kadıköy" />
               </div>
             </div>
 
             <div class="form-satir">
               <div class="form-grup">
-                <label>Enlem (Latitude - İsteğe Bağlı)</label>
-                <input type="number" step="any" class="form-input" v-model="form.koordinat_lat" placeholder="41.0082" />
+                <label for="mahalle">Mahalle</label>
+                <input id="mahalle" type="text" class="form-input" v-model="form.mahalle" placeholder="Moda Mahallesi" />
               </div>
               <div class="form-grup">
-                <label>Boylam (Longitude - İsteğe Bağlı)</label>
-                <input type="number" step="any" class="form-input" v-model="form.koordinat_lng" placeholder="28.9784" />
+                <label for="adres">Açık Adres</label>
+                <input id="adres" type="text" class="form-input" v-model="form.adres" placeholder="Cadde / Sokak" />
+              </div>
+            </div>
+
+            <KonumSeciciHarita
+              :lat="form.koordinat_lat"
+              :lng="form.koordinat_lng"
+              @sec="konumSecildi"
+              @temizle="konumTemizle"
+            />
+
+            <div class="form-satir mt-2">
+              <div class="form-grup" style="margin-bottom:0;">
+                <label>Enlem (Otomatik)</label>
+                <input type="number" step="any" class="form-input" v-model="form.koordinat_lat" placeholder="Haritadan seçin" />
+              </div>
+              <div class="form-grup" style="margin-bottom:0;">
+                <label>Boylam (Otomatik)</label>
+                <input type="number" step="any" class="form-input" v-model="form.koordinat_lng" placeholder="Haritadan seçin" />
               </div>
             </div>
           </div>
 
-          <!-- Mülk Özellikleri -->
+          <!-- 3. Mülk Özellikleri -->
           <div class="detay-kutu" style="margin-top:20px;">
-            <h2 class="detay-kutu__baslik">Mülk Özellikleri</h2>
+            <h2 class="detay-kutu__baslik">
+              <span class="bolum-no">3</span> Mülk Özellikleri
+            </h2>
 
             <div class="form-satir form-satir--uc">
               <div class="form-grup">
                 <label>Oda Sayısı</label>
                 <select class="form-select" v-model="form.oda_sayisi">
                   <option value="">Seçiniz</option>
-                  <option value="1+0">1+0 (Stüdyo)</option>
-                  <option value="1+1">1+1</option>
-                  <option value="2+1">2+1</option>
-                  <option value="3+1">3+1</option>
-                  <option value="4+1">4+1</option>
-                  <option value="4+2">4+2</option>
-                  <option value="5+1">5+1</option>
-                  <option value="5+2">5+2</option>
+                  <option v-for="oda in odaSecenekleri" :key="oda" :value="oda">{{ oda }}</option>
                 </select>
               </div>
               <div class="form-grup">
@@ -172,13 +207,7 @@
                 <label>Isıtma Tipi</label>
                 <select class="form-select" v-model="form.isitma_tipi">
                   <option value="">Seçiniz</option>
-                  <option value="Doğalgaz">Doğalgaz</option>
-                  <option value="Merkezi">Merkezi</option>
-                  <option value="Kombi">Kombi</option>
-                  <option value="Soba">Soba</option>
-                  <option value="Yerden Isıtma">Yerden Isıtma</option>
-                  <option value="Klima">Klima</option>
-                  <option value="Yok">Isıtma Yok</option>
+                  <option v-for="tip in isitmaTipleri" :key="tip" :value="tip">{{ tip }}</option>
                 </select>
               </div>
               <div class="form-grup">
@@ -187,22 +216,20 @@
               </div>
             </div>
 
-            <div class="form-grup">
+            <div class="form-grup" style="margin-bottom:0;">
               <label>Tapu Durumu</label>
               <select class="form-select" v-model="form.tapu_durumu">
                 <option value="">Seçiniz</option>
-                <option value="Kat Mülkiyeti">Kat Mülkiyeti</option>
-                <option value="Kat İrtifakı">Kat İrtifakı</option>
-                <option value="Hisseli Tapu">Hisseli Tapu</option>
-                <option value="Arsa Tapulu">Arsa Tapulu</option>
-                <option value="Müstakil Tapulu">Müstakil Tapulu</option>
+                <option v-for="tip in tapuDurumlari" :key="tip" :value="tip">{{ tip }}</option>
               </select>
             </div>
           </div>
 
-          <!-- Fotoğraflar -->
+          <!-- 4. Fotoğraflar -->
           <div class="detay-kutu" style="margin-top:20px;">
-            <h2 class="detay-kutu__baslik">Fotoğraflar</h2>
+            <h2 class="detay-kutu__baslik">
+              <span class="bolum-no">4</span> Fotoğraflar
+            </h2>
 
             <div
               class="foto-yukle"
@@ -213,8 +240,8 @@
               @drop.prevent="surukleyipBirak"
             >
               <div class="foto-yukle__ikon">📷</div>
-              <div class="foto-yukle__metin">Bilgisayardan fotoğraf eklemek için tıklayın veya sürükleyin</div>
-              <div class="foto-yukle__alt-metin">JPG, PNG, WebP — Maks. 5MB / fotoğraf</div>
+              <div class="foto-yukle__metin">Bilgisayardan / telefondan fotoğraf seçin veya sürükleyin</div>
+              <div class="foto-yukle__alt-metin">JPG, PNG, WebP — Otomatik optimize edilir (En fazla 10 fotoğraf)</div>
             </div>
 
             <input
@@ -226,7 +253,6 @@
               @change="fotografEkle"
             />
 
-            <!-- URL ile fotoğraf ekleme -->
             <div style="display:flex; gap:8px; margin-top:14px;">
               <input
                 type="url"
@@ -238,24 +264,22 @@
               <button type="button" class="btn btn--ikincil" @click="urlFotoEkle">URL Ekle</button>
             </div>
 
-            <!-- Önizleme -->
-            <div v-if="onizlemeler.length || fotoUrlleri.length" class="foto-onizleme-grid">
-              <div v-for="(onizleme, index) in onizlemeler" :key="`dosya-${index}`" class="foto-onizleme">
-                <img :src="onizleme" :alt="`Fotoğraf ${index + 1}`" />
-                <button class="foto-onizleme__sil" @click.prevent="fotografKaldir(index)">✕</button>
-              </div>
-              <div v-for="(url, index) in fotoUrlleri" :key="`url-${index}`" class="foto-onizleme">
-                <img :src="url" :alt="`URL Fotoğraf ${index + 1}`" />
-                <button class="foto-onizleme__sil" @click.prevent="fotoUrlleri.splice(index, 1)">✕</button>
+            <div v-if="fotoIsleniyor" class="form-ipucu mt-2">⏳ Fotoğraflar optimize ediliyor...</div>
+
+            <div v-if="fotoListesi.length" class="foto-onizleme-grid">
+              <div v-for="(foto, index) in fotoListesi" :key="index" class="foto-onizleme">
+                <img :src="foto" :alt="`Fotoğraf ${index + 1}`" />
+                <span v-if="index === 0" class="kapak-etiket">Kapak</span>
+                <button type="button" class="foto-onizleme__sil" @click.prevent="fotoListesi.splice(index, 1)">✕</button>
               </div>
             </div>
-            <p v-if="onizlemeler.length || fotoUrlleri.length" class="form-ipucu mt-1">
-              Toplam {{ onizlemeler.length + fotoUrlleri.length }} fotoğraf eklenecek
+            <p v-if="fotoListesi.length" class="form-ipucu mt-1">
+              {{ fotoListesi.length }} fotoğraf eklenecek (İlk fotoğraf kapak olarak görünür)
             </p>
           </div>
         </div>
 
-        <!-- Sağ: Ayarlar -->
+        <!-- Sağ: Yayın Ayarları -->
         <div>
           <div class="detay-kutu" style="position:sticky; top:90px;">
             <h2 class="detay-kutu__baslik">Yayın Ayarları</h2>
@@ -263,23 +287,27 @@
             <div class="form-grup">
               <label style="display:flex; align-items:center; gap:10px; cursor:pointer;">
                 <input type="checkbox" v-model="form.aktif" style="width:18px; height:18px; accent-color:var(--mavi);" />
-                <span>İlanı Yayınla (Aktif)</span>
+                <span>İlanı hemen yayınla (Aktif)</span>
               </label>
-              <span class="form-ipucu">İşaretliyse ilan hemen yayına girer.</span>
+              <span class="form-ipucu">İşareti kaldırırsanız taslak olarak kaydedilir.</span>
             </div>
 
             <div class="form-grup">
               <label style="display:flex; align-items:center; gap:10px; cursor:pointer;">
                 <input type="checkbox" v-model="form.one_cikan" style="width:18px; height:18px; accent-color:#f9a825;" />
-                <span>Öne Çıkan</span>
+                <span>Öne Çıkan İlan</span>
               </label>
-              <span class="form-ipucu">Anasayfada öne çıkan bölümünde gösterilir.</span>
+              <span class="form-ipucu">Anasayfada üst vitrinde gösterilir.</span>
             </div>
 
             <div style="border-top:1px solid var(--gri-acik); padding-top:16px; margin-top:8px;">
-              <button type="submit" class="btn btn--birincil btn--blok btn--buyuk" :disabled="kaydediliyor">
+              <button
+                type="submit"
+                class="btn btn--birincil btn--blok btn--buyuk"
+                :disabled="kaydediliyor || fotoIsleniyor"
+              >
                 <span v-if="kaydediliyor">⏳ Kaydediliyor...</span>
-                <span v-else>✅ İlanı Kaydet</span>
+                <span v-else>✅ İlanı Yayınla</span>
               </button>
               <RouterLink to="/panel/ilanlar" class="btn btn--ikincil btn--blok" style="margin-top:10px;">
                 İptal
@@ -293,23 +321,44 @@
 </template>
 
 <script setup>
-import { ref, reactive, inject } from 'vue'
+import { ref, reactive, computed, inject, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useIlanStore } from '../../store/index.js'
 import PanelLayout from '../../components/PanelLayout.vue'
+import KonumSeciciHarita from '../../components/KonumSeciciHarita.vue'
 
 const router    = useRouter()
 const ilanStore = useIlanStore()
-const toast     = inject('toast')
+const toast     = inject('toast', null)
 
 const kaydediliyor    = ref(false)
+const fotoIsleniyor   = ref(false)
 const genelHata       = ref('')
+const hataKutusu      = ref(null)
 const surukleUzerinde = ref(false)
 const fotoDosyaInput  = ref(null)
-const seciliFotolar   = ref([])
-const onizlemeler     = ref([])
 const yeniUrl         = ref('')
-const fotoUrlleri     = ref([])
+const fotoListesi     = ref([])
+
+const odaSecenekleri = ['1+0', '1+1', '2+1', '3+1', '4+1', '4+2', '5+1', '5+2']
+const isitmaTipleri  = ['Doğalgaz', 'Merkezi', 'Kombi', 'Soba', 'Yerden Isıtma', 'Klima', 'Yok']
+const tapuDurumlari  = ['Kat Mülkiyeti', 'Kat İrtifakı', 'Hisseli Tapu', 'Arsa Tapulu', 'Müstakil Tapulu']
+
+const sehirMerkezleri = {
+  'İstanbul': [41.0082, 28.9784],
+  'Ankara': [39.9334, 32.8597],
+  'İzmir': [38.4237, 27.1428],
+  'Antalya': [36.8969, 30.7133],
+  'Muğla': [37.2153, 28.3636],
+  'Bursa': [40.1885, 29.0610],
+  'Adana': [37.0000, 35.3213],
+  'Eskişehir': [39.7767, 30.5206],
+  'Trabzon': [41.0027, 39.7168],
+  'Kocaeli': [40.8533, 29.8815],
+  'Mersin': [36.8121, 34.6415],
+  'Konya': [37.8746, 32.4932],
+  'Gaziantep': [37.0662, 37.3833],
+}
 
 const form = reactive({
   baslik: '', aciklama: '', fiyat: '', tur: '', mulk_tipi: '',
@@ -325,62 +374,138 @@ const hatalar = reactive({
   baslik: '', aciklama: '', fiyat: '', tur: '', mulk_tipi: '', sehir: '',
 })
 
+const fiyatOnizleme = computed(() => {
+  const n = Number(form.fiyat)
+  if (!form.fiyat || Number.isNaN(n) || n <= 0) return ''
+  return new Intl.NumberFormat('tr-TR', {
+    style: 'currency', currency: 'TRY',
+    minimumFractionDigits: 0, maximumFractionDigits: 0,
+  }).format(n)
+})
+
+function sehirSecildi() {
+  const coords = sehirMerkezleri[form.sehir]
+  if (coords && (!form.koordinat_lat || !form.koordinat_lng)) {
+    form.koordinat_lat = coords[0]
+    form.koordinat_lng = coords[1]
+  }
+}
+
+function konumSecildi({ lat, lng }) {
+  form.koordinat_lat = lat
+  form.koordinat_lng = lng
+}
+
+function konumTemizle() {
+  form.koordinat_lat = ''
+  form.koordinat_lng = ''
+}
+
+function resmiKucult(dosya) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = (e) => {
+      const img = new Image()
+      img.onload = () => {
+        const maxW = 1280
+        let w = img.width
+        let h = img.height
+        if (w > maxW) {
+          h = Math.round((h * maxW) / w)
+          w = maxW
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(img, 0, 0, w, h)
+        resolve(canvas.toDataURL('image/jpeg', 0.78))
+      }
+      img.onerror = reject
+      img.src = e.target.result
+    }
+    reader.onerror = reject
+    reader.readAsDataURL(dosya)
+  })
+}
+
+async function dosyalarIisle(dosyalar) {
+  if (!dosyalar.length) return
+  if (fotoListesi.value.length >= 10) {
+    toast?.('En fazla 10 fotoğraf ekleyebilirsiniz.', 'hata')
+    return
+  }
+
+  fotoIsleniyor.value = true
+  try {
+    for (const dosya of dosyalar) {
+      if (fotoListesi.value.length >= 10) break
+      if (!dosya.type.startsWith('image/')) {
+        toast?.(`"${dosya.name}" geçerli bir resim dosyası değil.`, 'hata')
+        continue
+      }
+      if (dosya.size > 10 * 1024 * 1024) {
+        toast?.(`"${dosya.name}" 10MB sınırını aşıyor.`, 'hata')
+        continue
+      }
+      const dataUri = await resmiKucult(dosya)
+      fotoListesi.value.push(dataUri)
+    }
+  } catch (_) {
+    toast?.('Fotoğraf işlenirken bir sorun oluştu.', 'hata')
+  } finally {
+    fotoIsleniyor.value = false
+    if (fotoDosyaInput.value) fotoDosyaInput.value.value = ''
+  }
+}
+
 function fotografEkle(e) {
   dosyalarIisle(Array.from(e.target.files || []))
 }
 
 function surukleyipBirak(e) {
   surukleUzerinde.value = false
-  const dosyalar = Array.from(e.dataTransfer.files || []).filter(f => f.type.startsWith('image/'))
-  dosyalarIisle(dosyalar)
-}
-
-function dosyalarIisle(dosyalar) {
-  dosyalar.forEach(dosya => {
-    if (dosya.size > 5 * 1024 * 1024) {
-      toast?.(`"${dosya.name}" 5MB sınırını aşıyor.`, 'hata')
-      return
-    }
-    seciliFotolar.value.push(dosya)
-    const reader = new FileReader()
-    reader.onload = (e) => onizlemeler.value.push(e.target.result)
-    reader.readAsDataURL(dosya)
-  })
-}
-
-function fotografKaldir(index) {
-  seciliFotolar.value.splice(index, 1)
-  onizlemeler.value.splice(index, 1)
+  dosyalarIisle(Array.from(e.dataTransfer.files || []))
 }
 
 function urlFotoEkle() {
   const val = yeniUrl.value.trim()
   if (!val) return
+  if (fotoListesi.value.length >= 10) {
+    toast?.('En fazla 10 fotoğraf ekleyebilirsiniz.', 'hata')
+    return
+  }
   try {
-    new URL(val)
-    fotoUrlleri.value.push(val)
+    const parsed = new URL(val)
+    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('protocol')
+    fotoListesi.value.push(val)
     yeniUrl.value = ''
   } catch (_) {
-    toast?.('Geçerli bir fotoğraf URL adresi giriniz.', 'hata')
+    toast?.('Geçerli bir http/https fotoğraf adresi giriniz.', 'hata')
   }
 }
 
-function dogrula() {
+async function dogrula() {
   let gecerli = true
   Object.keys(hatalar).forEach(k => { hatalar[k] = '' })
 
-  if (!form.baslik.trim())   { hatalar.baslik    = 'Başlık zorunludur.'; gecerli = false }
-  if (!form.aciklama.trim()) { hatalar.aciklama  = 'Açıklama zorunludur.'; gecerli = false }
-  if (form.fiyat === '' || Number(form.fiyat) < 0) { hatalar.fiyat = 'Geçerli bir fiyat giriniz.'; gecerli = false }
-  if (!form.tur)             { hatalar.tur       = 'İlan türü seçiniz.'; gecerli = false }
-  if (!form.mulk_tipi)       { hatalar.mulk_tipi = 'Mülk tipi seçiniz.'; gecerli = false }
-  if (!form.sehir.trim())    { hatalar.sehir     = 'Şehir zorunludur.'; gecerli = false }
+  if (!form.baslik.trim())   { hatalar.baslik    = 'İlan başlığı zorunludur.'; gecerli = false }
+  if (!form.tur)             { hatalar.tur       = 'Lütfen Satılık veya Kiralık seçiniz.'; gecerli = false }
+  if (!form.mulk_tipi)       { hatalar.mulk_tipi = 'Lütfen mülk tipini seçiniz.'; gecerli = false }
+  if (form.fiyat === '' || Number(form.fiyat) <= 0) { hatalar.fiyat = 'Geçerli bir fiyat giriniz.'; gecerli = false }
+  if (!form.aciklama.trim()) { hatalar.aciklama  = 'İlan açıklaması zorunludur.'; gecerli = false }
+  if (!form.sehir.trim())    { hatalar.sehir     = 'Şehir bilgisi zorunludur.'; gecerli = false }
 
+  if (!gecerli) {
+    genelHata.value = 'Lütfen kırmızı işaretli zorunlu alanları doldurunuz.'
+    await nextTick()
+    hataKutusu.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
   return gecerli
 }
 
 async function kaydet() {
-  if (!dogrula()) return
+  if (!(await dogrula())) return
   kaydediliyor.value = true
   genelHata.value    = ''
 
@@ -393,18 +518,20 @@ async function kaydet() {
         formData.append(k, v)
       }
     })
-    seciliFotolar.value.forEach(dosya => {
-      formData.append('fotolar[]', dosya)
-    })
-    if (fotoUrlleri.value.length) {
-      formData.append('foto_urlleri', JSON.stringify(fotoUrlleri.value))
+    if (fotoListesi.value.length) {
+      formData.append('foto_urlleri', JSON.stringify(fotoListesi.value))
     }
 
-    await ilanStore.ilanOlustur(formData)
-    toast?.('İlan başarıyla oluşturuldu!', 'basarili')
-    router.push('/panel/ilanlar')
+    const res = await ilanStore.ilanOlustur(formData)
+    toast?.('İlanınız başarıyla yayınlandı!', 'basarili')
+    const yeniId = res?.data?.id
+    if (yeniId) {
+      router.push(`/ilanlar/${yeniId}`)
+    } else {
+      router.push('/panel/ilanlar')
+    }
   } catch (err) {
-    genelHata.value = err.response?.data?.mesaj || 'İlan kaydedilemedi.'
+    genelHata.value = err.response?.data?.mesaj || 'İlan kaydedilemedi. Lütfen tekrar deneyin.'
     if (err.response?.data?.hatalar) {
       Object.entries(err.response.data.hatalar).forEach(([k, v]) => {
         if (Object.prototype.hasOwnProperty.call(hatalar, k)) {
@@ -412,6 +539,8 @@ async function kaydet() {
         }
       })
     }
+    await nextTick()
+    hataKutusu.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   } finally {
     kaydediliyor.value = false
   }
@@ -421,9 +550,35 @@ async function kaydet() {
 <style scoped>
 .ilan-form-grid {
   display: grid;
-  grid-template-columns: 1fr 320px;
+  grid-template-columns: 1fr 310px;
   gap: 24px;
   align-items: start;
+}
+
+.bolum-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--mavi);
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 800;
+  margin-right: 8px;
+}
+
+.kapak-etiket {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  background: var(--mavi);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 5px;
 }
 
 @media (max-width: 960px) {

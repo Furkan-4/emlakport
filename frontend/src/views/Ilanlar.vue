@@ -12,10 +12,25 @@
               </template>
             </p>
           </div>
-          <!-- Mobil filtre toggle -->
-          <button class="btn btn--ikincil mobil-filtre-btn" @click="filtreAcik = !filtreAcik">
-            🔍 {{ filtreAcik ? 'Filtreleri Gizle' : 'Filtreler' }}
-          </button>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <!-- Liste / Harita Görünüm Anahtarı -->
+            <div class="gorunum-secici">
+              <button
+                type="button"
+                :class="['gorunum-btn', { aktif: gorunum === 'liste' }]"
+                @click="gorunumDegistir('liste')"
+              >📋 Liste</button>
+              <button
+                type="button"
+                :class="['gorunum-btn', { aktif: gorunum === 'harita' }]"
+                @click="gorunumDegistir('harita')"
+              >🗺️ Harita</button>
+            </div>
+            <!-- Mobil filtre toggle -->
+            <button class="btn btn--ikincil mobil-filtre-btn" @click="filtreAcik = !filtreAcik">
+              🔍 {{ filtreAcik ? 'Filtreleri Gizle' : 'Filtreler' }}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -27,36 +42,46 @@
           <AramaFiltre @filtrele="filtreUygulandi" />
         </div>
 
-        <!-- Sağ: İlanlar -->
+        <!-- Sağ: İlanlar / Harita -->
         <div class="ilanlar-liste">
-          <!-- Yükleniyor -->
           <div v-if="ilanStore.loading" class="yukleniyor">
             <div class="yukleniyor__spinner"></div>
             <p>İlanlar yükleniyor...</p>
           </div>
 
-          <!-- İlan Listesi -->
           <template v-else>
-            <div v-if="ilanStore.ilanlar.length" class="ilan-grid">
-              <IlanKart
-                v-for="ilan in ilanStore.ilanlar"
-                :key="ilan.id"
-                :ilan="ilan"
-              />
-            </div>
+            <!-- Harita Görünümü -->
+            <template v-if="gorunum === 'harita'">
+              <IlanHarita :ilanlar="ilanStore.ilanlar" />
+              <div v-if="ilanStore.ilanlar.length" class="mt-3">
+                <p style="font-size:0.86rem; color:var(--gri-koyu); margin-bottom:12px;">
+                  Haritada <strong>{{ ilanStore.ilanlar.length }}</strong> ilan gösteriliyor. Fiyata tıklayıp detaya gidebilirsiniz.
+                </p>
+              </div>
+            </template>
 
-            <!-- Boş Durum -->
-            <div v-else class="bos-durum">
-              <div class="bos-durum__ikon">🔍</div>
-              <h3 class="bos-durum__baslik">Sonuç Bulunamadı</h3>
-              <p class="bos-durum__metin">Arama kriterlerinizi değiştirmeyi deneyin.</p>
-              <button class="btn btn--birincil" @click="filtreleriSifirla">
-                Filtreleri Temizle
-              </button>
-            </div>
+            <!-- Liste Görünümü -->
+            <template v-else>
+              <div v-if="ilanStore.ilanlar.length" class="ilan-grid">
+                <IlanKart
+                  v-for="ilan in ilanStore.ilanlar"
+                  :key="ilan.id"
+                  :ilan="ilan"
+                />
+              </div>
+
+              <div v-else class="bos-durum">
+                <div class="bos-durum__ikon">🔍</div>
+                <h3 class="bos-durum__baslik">Sonuç Bulunamadı</h3>
+                <p class="bos-durum__metin">Arama kriterlerinizi değiştirmeyi deneyin.</p>
+                <button class="btn btn--birincil" @click="filtreleriSifirla">
+                  Filtreleri Temizle
+                </button>
+              </div>
+            </template>
 
             <!-- Sayfalama -->
-            <div v-if="ilanStore.meta.son_sayfa > 1" class="sayfalama">
+            <div v-if="gorunum === 'liste' && ilanStore.meta.son_sayfa > 1" class="sayfalama">
               <button
                 class="sayfalama__btn"
                 :disabled="ilanStore.meta.sayfa === 1"
@@ -91,11 +116,23 @@ import { useRoute, useRouter } from 'vue-router'
 import { useIlanStore } from '../store/index.js'
 import IlanKart from '../components/IlanKart.vue'
 import AramaFiltre from '../components/AramaFiltre.vue'
+import IlanHarita from '../components/IlanHarita.vue'
 
-const route     = useRoute()
-const router    = useRouter()
-const ilanStore = useIlanStore()
+const route      = useRoute()
+const router     = useRouter()
+const ilanStore  = useIlanStore()
 const filtreAcik = ref(false)
+const gorunum    = ref(route.query.gorunum === 'harita' ? 'harita' : 'liste')
+
+function gorunumDegistir(yeni) {
+  gorunum.value = yeni
+  if (yeni === 'harita') {
+    ilanStore.filtreler.per_page = 50
+  } else {
+    delete ilanStore.filtreler.per_page
+  }
+  ilanlarGetir(1)
+}
 
 function urldenFiltreUygula() {
   const q = route.query
@@ -105,16 +142,25 @@ function urldenFiltreUygula() {
   if (q.mulk_tipi) ilanStore.filtreler.mulk_tipi = String(q.mulk_tipi)
   if (q.sehir)     ilanStore.filtreler.sehir     = String(q.sehir)
   if (q.ilce)      ilanStore.filtreler.ilce      = String(q.ilce)
+  if (q.gorunum === 'harita') {
+    gorunum.value = 'harita'
+    ilanStore.filtreler.per_page = 50
+  }
 }
 
 function filtreUygulandi() {
   filtreAcik.value = false
+  if (gorunum.value === 'harita') {
+    ilanStore.filtreler.per_page = 50
+  }
   ilanlarGetir(1)
 }
 
 function ilanlarGetir(sayfa = 1) {
   ilanStore.ilanlariGetir(sayfa)
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  if (gorunum.value === 'liste') {
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 }
 
 function filtreleriSifirla() {
@@ -154,6 +200,32 @@ watch(() => route.query, () => {
 </script>
 
 <style scoped>
+.gorunum-secici {
+  display: inline-flex;
+  background: var(--gri-cok-acik);
+  border: 1px solid var(--gri-acik);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+
+.gorunum-btn {
+  border: none;
+  background: transparent;
+  padding: 7px 14px;
+  border-radius: 7px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--gri-koyu);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.gorunum-btn.aktif {
+  background: var(--mavi);
+  color: #ffffff;
+}
+
 .mobil-filtre-btn {
   display: none;
 }

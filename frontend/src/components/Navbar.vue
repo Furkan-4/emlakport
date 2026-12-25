@@ -23,22 +23,27 @@
         <div :class="['navbar__menu', { acik: menuAcik }]">
           <RouterLink to="/" class="navbar__link" @click="menuKapat">Anasayfa</RouterLink>
           <RouterLink to="/ilanlar" class="navbar__link" @click="menuKapat">İlanlar</RouterLink>
-          <RouterLink to="/ilanlar?tur=satilik" class="navbar__link" @click="menuKapat">Satılık</RouterLink>
-          <RouterLink to="/ilanlar?tur=kiralik" class="navbar__link" @click="menuKapat">Kiralık</RouterLink>
+          <RouterLink to="/ilanlar?gorunum=harita" class="navbar__link" @click="menuKapat">🗺️ Harita</RouterLink>
           <RouterLink to="/favoriler" class="navbar__link" @click="menuKapat">
             ❤️ Favoriler
             <span v-if="siteStore.favoriSayisi > 0" class="fav-badge">{{ siteStore.favoriSayisi }}</span>
           </RouterLink>
 
           <template v-if="authStore.isLoggedIn">
+            <RouterLink to="/panel/ilan-ekle" class="navbar__btn-ilan" @click="menuKapat">
+              + İlan Ver
+            </RouterLink>
             <RouterLink to="/panel" class="navbar__link" @click="menuKapat">
-              📊 Panel
+              Panelim
             </RouterLink>
             <button class="navbar__btn-giris" @click="cikisYap">Çıkış</button>
           </template>
           <template v-else>
-            <RouterLink to="/giris" class="navbar__btn-giris" @click="menuKapat">
-              Emlakçı Girişi
+            <RouterLink to="/giris" class="navbar__link" @click="menuKapat">
+              Giriş Yap
+            </RouterLink>
+            <RouterLink to="/giris?tab=kayit&redirect=/panel/ilan-ekle" class="navbar__btn-ilan" @click="menuKapat">
+              + Ücretsiz İlan Ver
             </RouterLink>
           </template>
         </div>
@@ -82,5 +87,24 @@ async function cikisYap() {
   font-size: 0.72rem;
   font-weight: 700;
   margin-left: 4px;
+}
+
+.navbar__btn-ilan {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--turuncu);
+  color: #ffffff !important;
+  font-weight: 700;
+  font-size: 0.88rem;
+  transition: background 0.2s ease, transform 0.2s ease;
+  white-space: nowrap;
+}
+
+.navbar__btn-ilan:hover {
+  background: var(--turuncu-acik);
+  transform: translateY(-1px);
 }
 </style>

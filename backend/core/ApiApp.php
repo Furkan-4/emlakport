@@ -57,7 +57,13 @@ class ApiApp
         try {
             // Health & Public Settings
             if ($method === 'GET' && $route === '/health') {
-                $this->json(['basarili' => true, 'durum' => 'calisiyor', 'veritabani' => Database::getDriver()]);
+                $this->json([
+                    'basarili' => true,
+                    'durum' => 'calisiyor',
+                    'veritabani' => Database::getDriver(),
+                    'kalici' => Database::isPersistent(),
+                    'uyari' => Database::getFallbackReason(),
+                ]);
                 return;
             }
             if ($method === 'GET' && $route === '/ayarlar') {
@@ -421,7 +427,7 @@ class ApiApp
         }
         if (!empty($_GET['q'])) {
             $q = '%' . trim((string) $_GET['q']) . '%';
-            $where[] = '(LOWER(i.baslik) LIKE LOWER(?) OR LOWER(i.aciklama) LIKE LOWER(?) OR LOWER(i.sehir) LIKE LOWER(?) OR LOWER(COALESCE(i.ilce, "")) LIKE LOWER(?) OR LOWER(COALESCE(i.mahalle, "")) LIKE LOWER(?))';
+            $where[] = "(LOWER(i.baslik) LIKE LOWER(?) OR LOWER(i.aciklama) LIKE LOWER(?) OR LOWER(i.sehir) LIKE LOWER(?) OR LOWER(COALESCE(i.ilce, '')) LIKE LOWER(?) OR LOWER(COALESCE(i.mahalle, '')) LIKE LOWER(?))";
             array_push($params, $q, $q, $q, $q, $q);
         }
 
@@ -598,7 +604,7 @@ class ApiApp
 
         if (!empty($_GET['q'])) {
             $q = '%' . trim((string) $_GET['q']) . '%';
-            $where[] = '(LOWER(i.baslik) LIKE LOWER(?) OR LOWER(i.sehir) LIKE LOWER(?) OR LOWER(COALESCE(i.ilce, "")) LIKE LOWER(?))';
+            $where[] = "(LOWER(i.baslik) LIKE LOWER(?) OR LOWER(i.sehir) LIKE LOWER(?) OR LOWER(COALESCE(i.ilce, '')) LIKE LOWER(?))";
             array_push($params, $q, $q, $q);
         }
         if (!empty($_GET['tur'])) {
@@ -1027,11 +1033,10 @@ class ApiApp
     {
         $input = $this->getInput();
         $izinli = ['site_adi', 'site_slogan', 'ofis_telefon', 'ofis_whatsapp', 'ofis_email', 'ofis_adres'];
-        $stmt = $this->pdo->prepare('INSERT OR REPLACE INTO site_ayarlari (ayar_anahtar, ayar_deger) VALUES (?, ?)');
 
         foreach ($izinli as $key) {
             if (array_key_exists($key, $input)) {
-                $stmt->execute([$key, trim((string) $input[$key])]);
+                Database::upsertSetting($this->pdo, $key, trim((string) $input[$key]));
             }
         }
 
@@ -1256,18 +1261,40 @@ class ApiApp
         $files = $this->normalizeFilesArray($_FILES['fotolar']);
         $added = [];
         $now = date('Y-m-d H:i:s');
-        $stmt = $this->pdo->prepare('INSERT INTO ilan_fotolar (ilan_id, dosya_adi, harici_url, sira, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, ?)');
+        $storeInDb = $this->shouldStorePhotosInDb();
+
+        $stmtFile = $this->pdo->prepare('INSERT INTO ilan_fotolar (ilan_id, dosya_adi, harici_url, sira, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, ?)');
+        $stmtDb   = $this->pdo->prepare('INSERT INTO ilan_fotolar (ilan_id, dosya_adi, harici_url, sira, created_at, updated_at) VALUES (?, NULL, ?, ?, ?, ?)');
 
         foreach ($files as $idx => $file) {
             if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
                 continue;
             }
-            $savedName = $this->saveUploadedFile($file, 'ilanlar', 'ilan_' . $ilanId . '_' . ($startOrder + $idx));
+            $sira = $startOrder + $idx;
+
+            if ($storeInDb) {
+                $dataUri = $this->fileToDataUri($file);
+                if (!$dataUri) {
+                    continue;
+                }
+                $stmtDb->execute([$ilanId, $dataUri, $sira, $now, $now]);
+                $fotoId = (int) $this->pdo->lastInsertId();
+                $added[] = [
+                    'id' => $fotoId,
+                    'ilan_id' => $ilanId,
+                    'dosya_adi' => null,
+                    'sira' => $sira,
+                    'url' => $dataUri,
+                    'thumb_url' => $dataUri,
+                ];
+                continue;
+            }
+
+            $savedName = $this->saveUploadedFile($file, 'ilanlar', 'ilan_' . $ilanId . '_' . $sira);
             if (!$savedName) {
                 continue;
             }
-            $sira = $startOrder + $idx;
-            $stmt->execute([$ilanId, $savedName, $sira, $now, $now]);
+            $stmtFile->execute([$ilanId, $savedName, $sira, $now, $now]);
             $fotoId = (int) $this->pdo->lastInsertId();
             $url = '/storage/ilanlar/' . $savedName;
             $added[] = [
@@ -1281,6 +1308,45 @@ class ApiApp
         }
 
         return $added;
+    }
+
+    private function shouldStorePhotosInDb(): bool
+    {
+        $flag = strtolower((string) (getenv('STORE_PHOTOS_IN_DB') ?: ''));
+        if (in_array($flag, ['1', 'true', 'yes', 'on'], true)) {
+            return true;
+        }
+        if (in_array($flag, ['0', 'false', 'no', 'off'], true)) {
+            return false;
+        }
+        $dataDir = trim((string) (getenv('DATA_DIR') ?: ''));
+        return $dataDir === '' && in_array(Database::getDriver(), ['pgsql', 'mysql'], true);
+    }
+
+    private function fileToDataUri(array $file): ?string
+    {
+        if (($file['size'] ?? 0) > 5 * 1024 * 1024) {
+            return null;
+        }
+        $ext = strtolower(pathinfo((string) ($file['name'] ?? ''), PATHINFO_EXTENSION));
+        $mimeMap = [
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'webp' => 'image/webp',
+        ];
+        if (!isset($mimeMap[$ext])) {
+            return null;
+        }
+        $tmpName = $file['tmp_name'] ?? '';
+        if (!is_file($tmpName)) {
+            return null;
+        }
+        $bytes = @file_get_contents($tmpName);
+        if ($bytes === false || $bytes === '') {
+            return null;
+        }
+        return 'data:' . $mimeMap[$ext] . ';base64,' . base64_encode($bytes);
     }
 
     private function processPhotoUrls(int $ilanId, mixed $rawUrls): void
@@ -1299,7 +1365,12 @@ class ApiApp
 
         foreach ($urls as $u) {
             $url = trim((string) $u);
-            if ($url !== '' && filter_var($url, FILTER_VALIDATE_URL)) {
+            if ($url === '') {
+                continue;
+            }
+            $isWebUrl = filter_var($url, FILTER_VALIDATE_URL) && (str_starts_with($url, 'http://') || str_starts_with($url, 'https://'));
+            $isDataImg = (bool) preg_match('#^data:image/(jpeg|jpg|png|webp);base64,#i', $url) && strlen($url) < 4 * 1024 * 1024;
+            if ($isWebUrl || $isDataImg) {
                 $maxSira++;
                 $stmt->execute([$ilanId, $url, $maxSira, $now, $now]);
             }

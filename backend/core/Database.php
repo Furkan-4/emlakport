@@ -11,6 +11,7 @@ class Database
 {
     private static ?PDO $pdo = null;
     private static string $driver = 'sqlite';
+    private static ?string $fallbackReason = null;
 
     public static function getConnection(): PDO
     {
@@ -19,15 +20,74 @@ class Database
         }
 
         $env = self::loadEnv();
-        $connection = getenv('DB_CONNECTION') ?: ($env['DB_CONNECTION'] ?? 'sqlite');
+        $databaseUrl = getenv('DATABASE_URL') ?: ($env['DATABASE_URL'] ?? '');
+        $connection = strtolower((string) (getenv('DB_CONNECTION') ?: ($env['DB_CONNECTION'] ?? '')));
 
+        if ($connection === '' && $databaseUrl !== '') {
+            if (str_starts_with($databaseUrl, 'postgres://') || str_starts_with($databaseUrl, 'postgresql://')) {
+                $connection = 'pgsql';
+            } elseif (str_starts_with($databaseUrl, 'mysql://')) {
+                $connection = 'mysql';
+            }
+        }
+        if ($connection === '') {
+            $connection = 'sqlite';
+        }
+
+        // 1) PostgreSQL (Supabase / Render Postgres / Neon)
+        if ($connection === 'pgsql' || $connection === 'postgres' || $connection === 'postgresql') {
+            try {
+                if ($databaseUrl !== '') {
+                    $parts = parse_url($databaseUrl);
+                    $host = $parts['host'] ?? '127.0.0.1';
+                    $port = (string) ($parts['port'] ?? '5432');
+                    $db   = ltrim((string) ($parts['path'] ?? 'postgres'), '/');
+                    $user = isset($parts['user']) ? urldecode($parts['user']) : 'postgres';
+                    $pass = isset($parts['pass']) ? urldecode($parts['pass']) : '';
+                    parse_str((string) ($parts['query'] ?? ''), $queryParams);
+                    $sslmode = $queryParams['sslmode'] ?? (getenv('DB_SSLMODE') ?: 'require');
+                } else {
+                    $host = getenv('DB_HOST') ?: ($env['DB_HOST'] ?? '127.0.0.1');
+                    $port = getenv('DB_PORT') ?: ($env['DB_PORT'] ?? '5432');
+                    $db   = getenv('DB_DATABASE') ?: ($env['DB_DATABASE'] ?? 'postgres');
+                    $user = getenv('DB_USERNAME') ?: ($env['DB_USERNAME'] ?? 'postgres');
+                    $pass = getenv('DB_PASSWORD') !== false ? (string) getenv('DB_PASSWORD') : ($env['DB_PASSWORD'] ?? '');
+                    $sslmode = getenv('DB_SSLMODE') ?: ($env['DB_SSLMODE'] ?? 'require');
+                }
+
+                $dsn = "pgsql:host={$host};port={$port};dbname={$db};sslmode={$sslmode}";
+                self::$pdo = new PDO($dsn, $user, $pass, [
+                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                    PDO::ATTR_EMULATE_PREPARES => false,
+                ]);
+                self::$driver = 'pgsql';
+                self::initializePgsqlSchema(self::$pdo);
+                self::seedIfEmpty(self::$pdo);
+                return self::$pdo;
+            } catch (PDOException $e) {
+                self::$fallbackReason = 'PostgreSQL bağlantısı kurulamadı, SQLite kullanılıyor.';
+                error_log('[EmlakPort DB] ' . $e->getMessage());
+            }
+        }
+
+        // 2) MySQL (Aiven / TiDB / Clever Cloud / cPanel)
         if ($connection === 'mysql') {
             try {
-                $host = getenv('DB_HOST') ?: ($env['DB_HOST'] ?? '127.0.0.1');
-                $port = getenv('DB_PORT') ?: ($env['DB_PORT'] ?? '3306');
-                $db   = getenv('DB_DATABASE') ?: ($env['DB_DATABASE'] ?? 'emlak_sitesi');
-                $user = getenv('DB_USERNAME') ?: ($env['DB_USERNAME'] ?? 'root');
-                $pass = getenv('DB_PASSWORD') !== false ? (string) getenv('DB_PASSWORD') : ($env['DB_PASSWORD'] ?? '');
+                if ($databaseUrl !== '') {
+                    $parts = parse_url($databaseUrl);
+                    $host = $parts['host'] ?? '127.0.0.1';
+                    $port = (string) ($parts['port'] ?? '3306');
+                    $db   = ltrim((string) ($parts['path'] ?? 'emlak_sitesi'), '/');
+                    $user = isset($parts['user']) ? urldecode($parts['user']) : 'root';
+                    $pass = isset($parts['pass']) ? urldecode($parts['pass']) : '';
+                } else {
+                    $host = getenv('DB_HOST') ?: ($env['DB_HOST'] ?? '127.0.0.1');
+                    $port = getenv('DB_PORT') ?: ($env['DB_PORT'] ?? '3306');
+                    $db   = getenv('DB_DATABASE') ?: ($env['DB_DATABASE'] ?? 'emlak_sitesi');
+                    $user = getenv('DB_USERNAME') ?: ($env['DB_USERNAME'] ?? 'root');
+                    $pass = getenv('DB_PASSWORD') !== false ? (string) getenv('DB_PASSWORD') : ($env['DB_PASSWORD'] ?? '');
+                }
 
                 $dsn = "mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4";
                 self::$pdo = new PDO($dsn, $user, $pass, [
@@ -36,12 +96,16 @@ class Database
                     PDO::ATTR_EMULATE_PREPARES => false,
                 ]);
                 self::$driver = 'mysql';
+                self::initializeMysqlSchema(self::$pdo);
+                self::seedIfEmpty(self::$pdo);
                 return self::$pdo;
             } catch (PDOException $e) {
-                // MySQL erişilemiyorsa otomatik olarak SQLite'a geç
+                self::$fallbackReason = 'MySQL bağlantısı kurulamadı, SQLite kullanılıyor.';
+                error_log('[EmlakPort DB] ' . $e->getMessage());
             }
         }
 
+        // 3) SQLite (yerel geliştirme veya Render kalıcı disk)
         $dataDir = getenv('DATA_DIR');
         $dbDir = ($dataDir && trim($dataDir) !== '')
             ? rtrim($dataDir, '/\\')
@@ -68,6 +132,46 @@ class Database
     public static function getDriver(): string
     {
         return self::$driver;
+    }
+
+    public static function getFallbackReason(): ?string
+    {
+        return self::$fallbackReason;
+    }
+
+    public static function isPersistent(): bool
+    {
+        $dataDir = getenv('DATA_DIR');
+        if ($dataDir && trim($dataDir) !== '') {
+            return true;
+        }
+        return in_array(self::$driver, ['pgsql', 'mysql'], true);
+    }
+
+    public static function upsertSetting(PDO $pdo, string $key, string $value): void
+    {
+        if (self::$driver === 'pgsql') {
+            $stmt = $pdo->prepare('
+                INSERT INTO site_ayarlari (ayar_anahtar, ayar_deger)
+                VALUES (?, ?)
+                ON CONFLICT (ayar_anahtar) DO UPDATE SET ayar_deger = EXCLUDED.ayar_deger
+            ');
+            $stmt->execute([$key, $value]);
+            return;
+        }
+
+        if (self::$driver === 'mysql') {
+            $stmt = $pdo->prepare('
+                INSERT INTO site_ayarlari (ayar_anahtar, ayar_deger)
+                VALUES (?, ?)
+                ON DUPLICATE KEY UPDATE ayar_deger = VALUES(ayar_deger)
+            ');
+            $stmt->execute([$key, $value]);
+            return;
+        }
+
+        $stmt = $pdo->prepare('INSERT OR REPLACE INTO site_ayarlari (ayar_anahtar, ayar_deger) VALUES (?, ?)');
+        $stmt->execute([$key, $value]);
     }
 
     private static function loadEnv(): array
@@ -208,6 +312,217 @@ class Database
         $pdo->exec("CREATE INDEX IF NOT EXISTS idx_talepler_emlakci ON musteri_talepleri(emlakci_id, durum);");
     }
 
+    private static function initializePgsqlSchema(PDO $pdo): void
+    {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS emlakciler (
+                id SERIAL PRIMARY KEY,
+                ad VARCHAR(120) NOT NULL,
+                soyad VARCHAR(120) NOT NULL,
+                unvan VARCHAR(150) DEFAULT 'Gayrimenkul Danışmanı',
+                email VARCHAR(191) NOT NULL UNIQUE,
+                password VARCHAR(255) NOT NULL,
+                telefon VARCHAR(40),
+                whatsapp VARCHAR(40),
+                foto TEXT,
+                rol VARCHAR(30) DEFAULT 'danisman',
+                aktif SMALLINT NOT NULL DEFAULT 1,
+                created_at VARCHAR(40),
+                updated_at VARCHAR(40)
+            );
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS personal_access_tokens (
+                id SERIAL PRIMARY KEY,
+                emlakci_id INTEGER NOT NULL REFERENCES emlakciler(id) ON DELETE CASCADE,
+                name VARCHAR(100) DEFAULT 'emlakci-token',
+                token_hash VARCHAR(128) NOT NULL UNIQUE,
+                last_used_at VARCHAR(40),
+                created_at VARCHAR(40)
+            );
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS ilanlar (
+                id SERIAL PRIMARY KEY,
+                emlakci_id INTEGER NOT NULL REFERENCES emlakciler(id) ON DELETE CASCADE,
+                baslik VARCHAR(255) NOT NULL,
+                aciklama TEXT NOT NULL,
+                fiyat DOUBLE PRECISION NOT NULL,
+                tur VARCHAR(20) NOT NULL DEFAULT 'satilik',
+                mulk_tipi VARCHAR(30) NOT NULL DEFAULT 'daire',
+                sehir VARCHAR(100) NOT NULL,
+                ilce VARCHAR(100),
+                mahalle VARCHAR(120),
+                adres TEXT,
+                koordinat_lat DOUBLE PRECISION,
+                koordinat_lng DOUBLE PRECISION,
+                oda_sayisi VARCHAR(20),
+                banyo_sayisi INTEGER,
+                m2_brut INTEGER,
+                m2_net INTEGER,
+                kat INTEGER,
+                bina_kat INTEGER,
+                bina_yasi INTEGER,
+                isitma_tipi VARCHAR(100),
+                aidat DOUBLE PRECISION,
+                tapu_durumu VARCHAR(100),
+                aktif SMALLINT NOT NULL DEFAULT 1,
+                one_cikan SMALLINT NOT NULL DEFAULT 0,
+                goruntulenme INTEGER NOT NULL DEFAULT 0,
+                created_at VARCHAR(40),
+                updated_at VARCHAR(40),
+                deleted_at VARCHAR(40) DEFAULT NULL
+            );
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS ilan_fotolar (
+                id SERIAL PRIMARY KEY,
+                ilan_id INTEGER NOT NULL REFERENCES ilanlar(id) ON DELETE CASCADE,
+                dosya_adi VARCHAR(255),
+                harici_url TEXT,
+                sira INTEGER NOT NULL DEFAULT 0,
+                created_at VARCHAR(40),
+                updated_at VARCHAR(40)
+            );
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS musteri_talepleri (
+                id SERIAL PRIMARY KEY,
+                ilan_id INTEGER REFERENCES ilanlar(id) ON DELETE SET NULL,
+                emlakci_id INTEGER REFERENCES emlakciler(id) ON DELETE SET NULL,
+                ad_soyad VARCHAR(150) NOT NULL,
+                telefon VARCHAR(40) NOT NULL,
+                email VARCHAR(191),
+                mesaj TEXT NOT NULL,
+                durum VARCHAR(30) NOT NULL DEFAULT 'yeni',
+                created_at VARCHAR(40),
+                updated_at VARCHAR(40)
+            );
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS site_ayarlari (
+                ayar_anahtar VARCHAR(100) PRIMARY KEY,
+                ayar_deger TEXT
+            );
+        ");
+    }
+
+    private static function initializeMysqlSchema(PDO $pdo): void
+    {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS emlakciler (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                ad VARCHAR(120) NOT NULL,
+                soyad VARCHAR(120) NOT NULL,
+                unvan VARCHAR(150) DEFAULT 'Gayrimenkul Danışmanı',
+                email VARCHAR(191) NOT NULL UNIQUE,
+                password VARCHAR(255) NOT NULL,
+                telefon VARCHAR(40) DEFAULT NULL,
+                whatsapp VARCHAR(40) DEFAULT NULL,
+                foto LONGTEXT DEFAULT NULL,
+                rol VARCHAR(30) DEFAULT 'danisman',
+                aktif TINYINT(1) NOT NULL DEFAULT 1,
+                created_at VARCHAR(40) DEFAULT NULL,
+                updated_at VARCHAR(40) DEFAULT NULL,
+                PRIMARY KEY (id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS personal_access_tokens (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                emlakci_id BIGINT UNSIGNED NOT NULL,
+                name VARCHAR(100) DEFAULT 'emlakci-token',
+                token_hash VARCHAR(128) NOT NULL UNIQUE,
+                last_used_at VARCHAR(40) DEFAULT NULL,
+                created_at VARCHAR(40) DEFAULT NULL,
+                PRIMARY KEY (id),
+                FOREIGN KEY (emlakci_id) REFERENCES emlakciler(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS ilanlar (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                emlakci_id BIGINT UNSIGNED NOT NULL,
+                baslik VARCHAR(255) NOT NULL,
+                aciklama TEXT NOT NULL,
+                fiyat DECIMAL(15,2) NOT NULL,
+                tur VARCHAR(20) NOT NULL DEFAULT 'satilik',
+                mulk_tipi VARCHAR(30) NOT NULL DEFAULT 'daire',
+                sehir VARCHAR(100) NOT NULL,
+                ilce VARCHAR(100) DEFAULT NULL,
+                mahalle VARCHAR(120) DEFAULT NULL,
+                adres TEXT DEFAULT NULL,
+                koordinat_lat DOUBLE DEFAULT NULL,
+                koordinat_lng DOUBLE DEFAULT NULL,
+                oda_sayisi VARCHAR(20) DEFAULT NULL,
+                banyo_sayisi INT DEFAULT NULL,
+                m2_brut INT DEFAULT NULL,
+                m2_net INT DEFAULT NULL,
+                kat INT DEFAULT NULL,
+                bina_kat INT DEFAULT NULL,
+                bina_yasi INT DEFAULT NULL,
+                isitma_tipi VARCHAR(100) DEFAULT NULL,
+                aidat DECIMAL(12,2) DEFAULT NULL,
+                tapu_durumu VARCHAR(100) DEFAULT NULL,
+                aktif TINYINT(1) NOT NULL DEFAULT 1,
+                one_cikan TINYINT(1) NOT NULL DEFAULT 0,
+                goruntulenme INT NOT NULL DEFAULT 0,
+                created_at VARCHAR(40) DEFAULT NULL,
+                updated_at VARCHAR(40) DEFAULT NULL,
+                deleted_at VARCHAR(40) DEFAULT NULL,
+                PRIMARY KEY (id),
+                FOREIGN KEY (emlakci_id) REFERENCES emlakciler(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS ilan_fotolar (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                ilan_id BIGINT UNSIGNED NOT NULL,
+                dosya_adi VARCHAR(255) DEFAULT NULL,
+                harici_url LONGTEXT DEFAULT NULL,
+                sira INT NOT NULL DEFAULT 0,
+                created_at VARCHAR(40) DEFAULT NULL,
+                updated_at VARCHAR(40) DEFAULT NULL,
+                PRIMARY KEY (id),
+                FOREIGN KEY (ilan_id) REFERENCES ilanlar(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS musteri_talepleri (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                ilan_id BIGINT UNSIGNED DEFAULT NULL,
+                emlakci_id BIGINT UNSIGNED DEFAULT NULL,
+                ad_soyad VARCHAR(150) NOT NULL,
+                telefon VARCHAR(40) NOT NULL,
+                email VARCHAR(191) DEFAULT NULL,
+                mesaj TEXT NOT NULL,
+                durum VARCHAR(30) NOT NULL DEFAULT 'yeni',
+                created_at VARCHAR(40) DEFAULT NULL,
+                updated_at VARCHAR(40) DEFAULT NULL,
+                PRIMARY KEY (id),
+                FOREIGN KEY (ilan_id) REFERENCES ilanlar(id) ON DELETE SET NULL,
+                FOREIGN KEY (emlakci_id) REFERENCES emlakciler(id) ON DELETE SET NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS site_ayarlari (
+                ayar_anahtar VARCHAR(100) NOT NULL,
+                ayar_deger TEXT,
+                PRIMARY KEY (ayar_anahtar)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+    }
+
     private static function seedIfEmpty(PDO $pdo): void
     {
         $count = (int) $pdo->query("SELECT COUNT(*) FROM emlakciler")->fetchColumn();
@@ -238,9 +553,8 @@ class Database
             'ofis_email'    => 'info@emlakport.com',
             'ofis_adres'    => 'Büyükdere Cad. No:142 Levent / Beşiktaş / İstanbul',
         ];
-        $stmtSet = $pdo->prepare("INSERT OR REPLACE INTO site_ayarlari (ayar_anahtar, ayar_deger) VALUES (?, ?)");
         foreach ($settings as $k => $v) {
-            $stmtSet->execute([$k, $v]);
+            self::upsertSetting($pdo, $k, $v);
         }
 
         // Örnek İlanlar
