@@ -226,6 +226,22 @@
           </div>
         </div>
       </div>
+
+      <!-- Benzer İlanlar Önerisi -->
+      <section v-if="benzerIlanlar.length" style="margin-top:44px; padding-top:28px; border-top:1px solid var(--gri-acik);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-end; flex-wrap:wrap; gap:12px; margin-bottom:20px;">
+          <div>
+            <h2 class="bolum__baslik bolum__baslik-cizgi" style="font-size:1.35rem;">Benzer İlanlar</h2>
+            <p style="font-size:0.88rem; color:var(--gri-koyu); margin-top:4px;">Bu ilana benzer diğer güncel portföy seçenekleri</p>
+          </div>
+          <RouterLink :to="`/ilanlar?sehir=${encodeURIComponent(ilan.sehir)}&tur=${ilan.tur}`" class="btn btn--outline btn--kucuk">
+            Daha Fazla Gör →
+          </RouterLink>
+        </div>
+        <div class="ilan-grid ilan-grid--uc">
+          <IlanKart v-for="b in benzerIlanlar" :key="`benzer-${b.id}`" :ilan="b" />
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -236,6 +252,7 @@ import { useRoute } from 'vue-router'
 import { useIlanStore, useSiteStore } from '../store/index.js'
 import api from '../services/api.js'
 import FotoGaleri from '../components/FotoGaleri.vue'
+import IlanKart from '../components/IlanKart.vue'
 
 const route     = useRoute()
 const ilanStore = useIlanStore()
@@ -244,6 +261,7 @@ const toast     = inject('toast', null)
 
 const ilan = computed(() => ilanStore.mevcutIlan)
 const favori = computed(() => ilan.value ? siteStore.favoriMi(ilan.value.id) : false)
+const benzerIlanlar = ref([])
 
 const talepYukleniyor = ref(false)
 const talepGonderildi = ref(false)
@@ -339,9 +357,22 @@ function formatTarih(tarih) {
   })
 }
 
-function yukle() {
+async function yukle() {
   talepGonderildi.value = false
-  ilanStore.ilanGetir(route.params.id)
+  benzerIlanlar.value = []
+  await ilanStore.ilanGetir(route.params.id)
+  if (ilanStore.mevcutIlan) {
+    const i = ilanStore.mevcutIlan
+    const tur = i.tur === 'kiralik' ? 'Kiralık' : 'Satılık'
+    const siteAdi = siteStore.ayarlar.site_adi || 'EmlakPort'
+    document.title = `${tur} - ${i.baslik} (${formatFiyat(i.fiyat)}) | ${siteAdi}`
+  }
+  try {
+    const res = await api.get(`/ilanlar/${route.params.id}/benzer`)
+    benzerIlanlar.value = res.data?.data || []
+  } catch (_) {
+    benzerIlanlar.value = []
+  }
 }
 
 onMounted(yukle)
