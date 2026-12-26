@@ -58,8 +58,8 @@
         </form>
       </div>
 
-      <!-- Kurumsal Site Ayarları -->
-      <div class="detay-kutu">
+      <!-- Kurumsal Site Ayarları (Sadece Yönetici) -->
+      <div v-if="authStore.emlakci?.rol === 'admin'" class="detay-kutu">
         <h2 class="detay-kutu__baslik">🏢 Ofis & Site Ayarları</h2>
 
         <form @submit.prevent="ayarKaydet">

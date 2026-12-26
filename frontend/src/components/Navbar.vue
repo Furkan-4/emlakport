@@ -95,16 +95,20 @@ async function cikisYap() {
   gap: 5px;
   padding: 8px 16px;
   border-radius: 8px;
-  background: var(--turuncu);
+  background: #ea580c;
   color: #ffffff !important;
+  border: none;
+  cursor: pointer;
   font-weight: 700;
   font-size: 0.88rem;
+  line-height: 1.2;
   transition: background 0.2s ease, transform 0.2s ease;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .navbar__btn-ilan:hover {
-  background: var(--turuncu-acik);
+  background: #c2410c;
   transform: translateY(-1px);
 }
 </style>

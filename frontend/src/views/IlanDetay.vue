@@ -27,11 +27,15 @@
           <span>›</span>
           <span>{{ ilan.baslik }}</span>
         </div>
-        <div style="display:flex; gap:8px;">
-          <button type="button" class="btn btn--ikincil btn--kucuk" @click="favoriDegistir">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button
+            type="button"
+            :class="['btn btn--kucuk', favori ? 'btn--turuncu' : 'btn--outline']"
+            @click="favoriDegistir"
+          >
             {{ favori ? '❤️ Favoride' : '🤍 Favoriye Ekle' }}
           </button>
-          <button type="button" class="btn btn--ikincil btn--kucuk" @click="linkKopyala">
+          <button type="button" class="btn btn--birincil btn--kucuk" @click="linkKopyala">
             🔗 Paylaş
           </button>
         </div>
@@ -173,8 +177,7 @@
               v-if="whatsappLink"
               :href="whatsappLink"
               target="_blank"
-              class="btn btn--basarili btn--blok"
-              style="background:#25D366;"
+              class="btn btn--whatsapp btn--blok"
             >💬 WhatsApp ile Yaz</a>
           </div>
 

@@ -125,9 +125,9 @@
                 </button>
               </td>
               <td>
-                <div style="display:flex; gap:6px;">
-                  <RouterLink :to="`/panel/ilanlar/${ilan.id}/duzenle`" class="btn btn--kucuk btn--ikincil" title="Düzenle">✏️</RouterLink>
-                  <button class="btn btn--kucuk btn--tehlike" @click="ilanSil(ilan.id)" title="Sil">🗑️</button>
+                <div class="islem-butonlari">
+                  <RouterLink :to="`/panel/ilanlar/${ilan.id}/duzenle`" class="btn btn--kucuk btn--ikincil">✏️ Düzenle</RouterLink>
+                  <button class="btn btn--kucuk btn--tehlike" @click="ilanSil(ilan.id)">🗑️ Sil</button>
                 </div>
               </td>
             </tr>

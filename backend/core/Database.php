@@ -63,6 +63,7 @@ class Database
                 ]);
                 self::$driver = 'pgsql';
                 self::initializePgsqlSchema(self::$pdo);
+                self::ensureDemoColumns(self::$pdo);
                 self::seedIfEmpty(self::$pdo);
                 return self::$pdo;
             } catch (PDOException $e) {
@@ -97,6 +98,7 @@ class Database
                 ]);
                 self::$driver = 'mysql';
                 self::initializeMysqlSchema(self::$pdo);
+                self::ensureDemoColumns(self::$pdo);
                 self::seedIfEmpty(self::$pdo);
                 return self::$pdo;
             } catch (PDOException $e) {
@@ -124,6 +126,7 @@ class Database
         self::$pdo->exec('PRAGMA journal_mode = WAL;');
 
         self::initializeSqliteSchema(self::$pdo);
+        self::ensureDemoColumns(self::$pdo);
         self::seedIfEmpty(self::$pdo);
 
         return self::$pdo;
@@ -559,6 +562,55 @@ class Database
         ");
     }
 
+    private static function ensureDemoColumns(PDO $pdo): void
+    {
+        $tables = ['ilanlar', 'emlakciler', 'musteri_talepleri'];
+        foreach ($tables as $table) {
+            if (self::$driver === 'sqlite') {
+                $cols = $pdo->query("PRAGMA table_info({$table})")->fetchAll();
+                $exists = false;
+                foreach ($cols as $c) {
+                    if (($c['name'] ?? '') === 'is_demo') {
+                        $exists = true;
+                        break;
+                    }
+                }
+                if (!$exists) {
+                    $pdo->exec("ALTER TABLE {$table} ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0");
+                }
+            } elseif (self::$driver === 'pgsql') {
+                $pdo->exec("ALTER TABLE {$table} ADD COLUMN IF NOT EXISTS is_demo SMALLINT NOT NULL DEFAULT 0");
+            } elseif (self::$driver === 'mysql') {
+                $stmt = $pdo->prepare("
+                    SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'is_demo'
+                ");
+                $stmt->execute([$table]);
+                if ((int) $stmt->fetchColumn() === 0) {
+                    $pdo->exec("ALTER TABLE {$table} ADD COLUMN is_demo TINYINT(1) NOT NULL DEFAULT 0");
+                }
+            }
+        }
+
+        // Mevcut veritabanlarındaki başlangıç örnek kayıtlarını bir kez işaretle
+        $demoTitles = [
+            "Bodrum Yalıkavak'ta Deniz Manzaralı Müstakil Havuzlu Villa",
+            "Kadıköy Moda'da Tarihi Dokulu 3+1 Yenilenmiş Daire",
+            "Çeşme Alaçatı Taş Ev Konseptinde Havuzlu Butik Villa",
+            "Beşiktaş Levent'te Prestijli Plazada Kiralık Ofis Katı",
+            "Ankara Çankaya Gaziosmanpaşa'da Panoramik Şehir Manzaralı 4+1 Daire",
+            "Antalya Lara'da Denize Sıfır Site İçi Bahçe Dubleksi",
+            "İzmir Urla'da Zeytinlik Manzaralı İmarlı Yatırımlık Arsa",
+            "Sarıyer Zekeriyaköy'de Orman Kenarı Müstakil Bahçeli Ev",
+        ];
+        $ph = implode(',', array_fill(0, count($demoTitles), '?'));
+        $stmtI = $pdo->prepare("UPDATE ilanlar SET is_demo = 1 WHERE baslik IN ({$ph})");
+        $stmtI->execute($demoTitles);
+
+        $pdo->exec("UPDATE emlakciler SET is_demo = 1 WHERE email = 'elif@emlak.com'");
+        $pdo->exec("UPDATE musteri_talepleri SET is_demo = 1 WHERE email IN ('murat.kaya@example.com', 'selin.aydin@example.com', 'kerem@example.com')");
+    }
+
     private static function seedIfEmpty(PDO $pdo): void
     {
         $count = (int) $pdo->query("SELECT COUNT(*) FROM emlakciler")->fetchColumn();
@@ -571,13 +623,13 @@ class Database
 
         // Emlakçılar
         $stmtAgent = $pdo->prepare("
-            INSERT INTO emlakciler (ad, soyad, unvan, email, password, telefon, whatsapp, rol, aktif, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            INSERT INTO emlakciler (ad, soyad, unvan, email, password, telefon, whatsapp, rol, aktif, is_demo, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
         ");
-        $stmtAgent->execute(['Ahmet', 'Yılmaz', 'Broker / Ofis Yöneticisi', 'admin@emlak.com', $passwordHash, '+90 532 555 12 34', '905325551234', 'admin', $now, $now]);
+        $stmtAgent->execute(['Ahmet', 'Yılmaz', 'Broker / Ofis Yöneticisi', 'admin@emlak.com', $passwordHash, '+90 532 555 12 34', '905325551234', 'admin', 0, $now, $now]);
         $ahmetId = (int) $pdo->lastInsertId();
 
-        $stmtAgent->execute(['Elif', 'Demir', 'Kıdemli Gayrimenkul Danışmanı', 'elif@emlak.com', $passwordHash, '+90 533 444 56 78', '905334445678', 'danisman', $now, $now]);
+        $stmtAgent->execute(['Elif', 'Demir', 'Kıdemli Gayrimenkul Danışmanı', 'elif@emlak.com', $passwordHash, '+90 533 444 56 78', '905334445678', 'danisman', 1, $now, $now]);
         $elifId = (int) $pdo->lastInsertId();
 
         // Site Ayarları
@@ -851,13 +903,13 @@ class Database
                 emlakci_id, baslik, aciklama, fiyat, tur, mulk_tipi,
                 sehir, ilce, mahalle, adres, koordinat_lat, koordinat_lng,
                 oda_sayisi, banyo_sayisi, m2_brut, m2_net, kat, bina_kat, bina_yasi,
-                isitma_tipi, aidat, tapu_durumu, aktif, one_cikan, goruntulenme,
+                isitma_tipi, aidat, tapu_durumu, aktif, one_cikan, goruntulenme, is_demo,
                 created_at, updated_at
             ) VALUES (
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, 1,
                 ?, ?
             )
         ");
@@ -892,8 +944,8 @@ class Database
 
         // Örnek Müşteri Talepleri
         $stmtLead = $pdo->prepare("
-            INSERT INTO musteri_talepleri (ilan_id, emlakci_id, ad_soyad, telefon, email, mesaj, durum, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO musteri_talepleri (ilan_id, emlakci_id, ad_soyad, telefon, email, mesaj, durum, is_demo, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
         ");
         $stmtLead->execute([
             $firstIlanId, $ahmetId, 'Murat Kaya', '+90 533 111 22 33', 'murat.kaya@example.com',

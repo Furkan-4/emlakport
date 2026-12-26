@@ -202,8 +202,8 @@ watch(() => route.query, () => {
 <style scoped>
 .gorunum-secici {
   display: inline-flex;
-  background: var(--gri-cok-acik);
-  border: 1px solid var(--gri-acik);
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
   border-radius: 10px;
   padding: 3px;
   gap: 2px;
@@ -216,9 +216,10 @@ watch(() => route.query, () => {
   border-radius: 7px;
   font-weight: 700;
   font-size: 0.85rem;
-  color: var(--gri-koyu);
+  color: #334155;
   cursor: pointer;
   transition: all 0.2s ease;
+  white-space: nowrap;
 }
 
 .gorunum-btn.aktif {

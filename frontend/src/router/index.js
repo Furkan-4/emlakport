@@ -12,6 +12,7 @@ const IlanEkle      = () => import('../views/panel/IlanEkle.vue')
 const IlanDuzenle   = () => import('../views/panel/IlanDuzenle.vue')
 const PanelTalepler = () => import('../views/panel/PanelTalepler.vue')
 const PanelAyarlar  = () => import('../views/panel/PanelAyarlar.vue')
+const PanelAdmin    = () => import('../views/panel/PanelAdmin.vue')
 
 const routes = [
   {
@@ -81,6 +82,12 @@ const routes = [
     meta: { title: 'Panel - Profil & Ayarlar', requiresAuth: true },
   },
   {
+    path: '/panel/admin',
+    name: 'PanelAdmin',
+    component: PanelAdmin,
+    meta: { title: 'Yönetim Paneli (Admin)', requiresAuth: true, requiresAdmin: true },
+  },
+  {
     path: '/:pathMatch(.*)*',
     redirect: '/',
   },
@@ -104,6 +111,10 @@ router.beforeEach((to, from, next) => {
 
   if (to.meta.requiresAuth && !authStore.isLoggedIn) {
     return next({ name: 'Giris', query: { redirect: to.fullPath } })
+  }
+
+  if (to.meta.requiresAdmin && authStore.emlakci?.rol !== 'admin') {
+    return next({ name: 'PanelAnasayfa' })
   }
 
   if (to.meta.guestOnly && authStore.isLoggedIn) {
