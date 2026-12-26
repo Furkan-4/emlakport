@@ -530,7 +530,7 @@ async function kayitOl() {
 <style scoped>
 .auth-sayfa {
   min-height: 100vh;
-  background: linear-gradient(135deg, #0d1b5e 0%, #1a237e 50%, #283593 100%);
+  background: linear-gradient(135deg, #0a1b30 0%, #0f2744 55%, #1c3f68 100%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -549,7 +549,7 @@ async function kayitOl() {
 }
 
 .auth-tanitim {
-  background: linear-gradient(160deg, #111b54 0%, #1e3a8a 100%);
+  background: linear-gradient(160deg, #0b1d33 0%, #163357 100%);
   color: #ffffff;
   padding: 42px 34px;
   display: flex;

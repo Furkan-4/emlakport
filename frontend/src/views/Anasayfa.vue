@@ -488,8 +488,8 @@ onMounted(() => {
 }
 
 .hero-chip--vurgu {
-  background: #fff3e0;
-  color: var(--turuncu);
+  background: #fbf4ea;
+  color: var(--turuncu-acik);
 }
 
 .hero-chip--vurgu:hover {
@@ -498,9 +498,10 @@ onMounted(() => {
 }
 
 .istatistik-bandi {
-  background: #111b54;
+  background: #0b1d33;
   color: #ffffff;
-  padding: 24px 0;
+  padding: 26px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .canli-istatistik-grid {
@@ -692,9 +693,9 @@ onMounted(() => {
 }
 
 .cta-bandi {
-  background: linear-gradient(135deg, var(--mavi) 0%, #283593 100%);
+  background: linear-gradient(135deg, #0b1d33 0%, #0f2744 60%, #1c3f68 100%);
   color: #ffffff;
-  padding: 46px 0;
+  padding: 52px 0;
 }
 
 .cta-bandi__inner {
