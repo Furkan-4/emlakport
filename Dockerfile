@@ -41,19 +41,9 @@ RUN mkdir -p /app/backend/database /app/backend/storage/app/public/ilanlar /app/
     && chown -R www-data:www-data /app/backend/database /app/backend/storage \
     && chmod -R 775 /app/backend/database /app/backend/storage
 
-# Apache VirtualHost & Prefork ayarları
-RUN printf '<VirtualHost *:${PORT}>\n\
-    ServerAdmin webmaster@localhost\n\
-    DocumentRoot /app/backend/public\n\
-    <Directory /app/backend/public>\n\
-        AllowOverride All\n\
-        Require all granted\n\
-        DirectoryIndex router.php\n\
-    </Directory>\n\
-    ErrorLog ${APACHE_LOG_DIR}/error.log\n\
-    CustomLog ${APACHE_LOG_DIR}/access.log combined\n\
-</VirtualHost>\n' > /etc/apache2/sites-available/000-default.conf \
-    && printf 'ServerName localhost\nServerTokens Prod\nServerSignature Off\n' > /etc/apache2/conf-available/security-custom.conf \
+# Apache VirtualHost & Rewrite (GitHub .htaccess atlamasına karşı harici conf ile sıfır kaçış hatası)
+COPY apache-emlakport.conf /etc/apache2/sites-available/000-default.conf
+RUN printf 'ServerName localhost\nServerTokens Prod\nServerSignature Off\n' > /etc/apache2/conf-available/security-custom.conf \
     && a2enconf security-custom \
     && sed -i 's/Listen 80/Listen ${PORT}/' /etc/apache2/ports.conf
 
