@@ -38,6 +38,9 @@
           <button type="button" class="btn btn--birincil btn--kucuk" @click="linkKopyala">
             🔗 Paylaş
           </button>
+          <button type="button" class="btn btn--ikincil btn--kucuk" @click="qrAcik = true">
+            🖨️ QR Afiş
+          </button>
         </div>
       </div>
 
@@ -245,6 +248,9 @@
           <IlanKart v-for="b in benzerIlanlar" :key="`benzer-${b.id}`" :ilan="b" />
         </div>
       </section>
+
+      <!-- QR Kodlu Vitrin Afişi Modalı -->
+      <QrAfisModal v-if="qrAcik && ilan" :ilan="ilan" @kapat="qrAcik = false" />
     </div>
   </div>
 </template>
@@ -256,6 +262,7 @@ import { useIlanStore, useSiteStore } from '../store/index.js'
 import api from '../services/api.js'
 import FotoGaleri from '../components/FotoGaleri.vue'
 import IlanKart from '../components/IlanKart.vue'
+import QrAfisModal from '../components/QrAfisModal.vue'
 
 const route     = useRoute()
 const ilanStore = useIlanStore()
@@ -265,6 +272,7 @@ const toast     = inject('toast', null)
 const ilan = computed(() => ilanStore.mevcutIlan)
 const favori = computed(() => ilan.value ? siteStore.favoriMi(ilan.value.id) : false)
 const benzerIlanlar = ref([])
+const qrAcik = ref(false)
 
 const talepYukleniyor = ref(false)
 const talepGonderildi = ref(false)
