@@ -926,9 +926,9 @@ button, input, select, textarea {
 
 /* ── Panel Düzeni ─────────────────────────────────────────────── */
 .panel-duzen {
-  display: grid;
-  grid-template-columns: var(--sidebar-genislik) 1fr;
+  display: block;
   min-height: 100vh;
+  width: 100%;
   background: #f0f2f5;
 }
 
@@ -1004,6 +1004,8 @@ button, input, select, textarea {
 
 .panel-icerik {
   margin-left: var(--sidebar-genislik);
+  width: calc(100% - var(--sidebar-genislik));
+  min-width: 0;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -1585,7 +1587,7 @@ button, input, select, textarea {
   }
 
   .panel-duzen {
-    grid-template-columns: 1fr;
+    display: block;
   }
 
   .panel-sidebar {
@@ -1600,6 +1602,7 @@ button, input, select, textarea {
 
   .panel-icerik {
     margin-left: 0;
+    width: 100%;
   }
 
   .istatistik-grid {
