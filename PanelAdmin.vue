@@ -1,8 +1,25 @@
 <template>
   <PanelLayout baslik="👑 Admin Yönetimi">
     <template #topbar-actions>
+      <button
+        v-if="(ozet.demo_ilan || 0) > 0"
+        class="btn btn--tehlike btn--kucuk"
+        @click="demoTemizle"
+      >🧹 Örnek Verileri Temizle ({{ ozet.demo_ilan }})</button>
       <button class="btn btn--ikincil btn--kucuk" @click="tumunuYukle">🔄 Yenile</button>
     </template>
+
+    <!-- Veritabanı Durumu -->
+    <div
+      v-if="ozet.veritabani"
+      :class="['db-durum-kutu', ozet.veritabani.kalici ? 'db-kalici' : 'db-gecici']"
+    >
+      <strong>
+        {{ ozet.veritabani.kalici
+          ? `✅ Kalıcı Veritabanı (${ozet.veritabani.driver.toUpperCase()}) — Güncellemede veriler silinmez.`
+          : '⚠️ Geçici Veritabanı (SQLite) — Site her güncellendiğinde yeni ilanlar ve üyeler sıfırlanabilir. Supabase DATABASE_URL bağlayın.' }}
+      </strong>
+    </div>
 
     <!-- Sistem Geneli İstatistik Kartları -->
     <div class="istatistik-grid mb-3">
@@ -55,14 +72,14 @@
         :class="['admin-sekme', { aktif: sekme === 'ilanlar' }]"
         @click="sekme = 'ilanlar'"
       >
-        📋 Tüm İlanlar ({{ ozet.toplam_ilan || 0 }})
+        📋 Gerçek İlanlar ({{ ozet.gercek_ilan || 0 }})
       </button>
       <button
         type="button"
         :class="['admin-sekme', { aktif: sekme === 'uyeler' }]"
         @click="sekme = 'uyeler'"
       >
-        👥 Tüm Üyeler ({{ uyeler.length }})
+        👥 Üyeler / Müşteriler ({{ ozet.aktif_uye || 0 }} aktif)
       </button>
     </div>
 
@@ -86,6 +103,14 @@
               <option value="">Tümü</option>
               <option value="satilik">Satılık</option>
               <option value="kiralik">Kiralık</option>
+            </select>
+          </div>
+          <div class="form-grup" style="margin-bottom:0;">
+            <label>Kaynak</label>
+            <select class="form-select" v-model="ilanFiltre.tip" @change="ilanlariYukle(1)">
+              <option value="gercek">Sadece Gerçek İlanlar</option>
+              <option value="tumu">Tümü (Örnek Dahil)</option>
+              <option value="demo">Sadece Örnek (Demo)</option>
             </select>
           </div>
           <div class="form-grup" style="margin-bottom:0;">
@@ -143,6 +168,8 @@
                     <div>
                       <RouterLink :to="`/ilanlar/${ilan.id}`" target="_blank" style="color:var(--mavi); font-weight:600; display:block;">
                         {{ truncate(ilan.baslik, 34) }}
+                        <span v-if="ilan.is_demo" style="font-size:0.7rem; background:#fff3e0; color:#b45309; padding:2px 6px; border-radius:4px; margin-left:4px;">Örnek</span>
+                        <span v-else style="font-size:0.7rem; background:#e8f5e9; color:#1b5e20; padding:2px 6px; border-radius:4px; margin-left:4px;">Gerçek</span>
                       </RouterLink>
                       <span style="font-size:0.78rem; color:var(--gri-koyu);">
                         {{ ilan.ilce ? `${ilan.ilce}, ` : '' }}{{ ilan.sehir }} · 👁️ {{ ilan.goruntulenme || 0 }}
@@ -307,7 +334,7 @@ const ozet = ref({})
 const ilanYukleniyor = ref(true)
 const ilanlar = ref([])
 const ilanMeta = ref({ toplam: 0, sayfa: 1, son_sayfa: 1 })
-const ilanFiltre = reactive({ q: '', tur: '', aktif: '' })
+const ilanFiltre = reactive({ q: '', tur: '', aktif: '', tip: 'gercek' })
 
 const uyeYukleniyor = ref(true)
 const uyeler = ref([])
@@ -332,7 +359,7 @@ async function ozetYukle() {
 async function ilanlariYukle(sayfa = 1) {
   ilanYukleniyor.value = true
   try {
-    const params = { page: sayfa, per_page: 20 }
+    const params = { page: sayfa, per_page: 20, tip: ilanFiltre.tip }
     if (ilanFiltre.q) params.q = ilanFiltre.q
     if (ilanFiltre.tur) params.tur = ilanFiltre.tur
     if (ilanFiltre.aktif !== '') params.aktif = ilanFiltre.aktif
@@ -355,6 +382,17 @@ async function uyeleriYukle() {
     toast?.('Üyeler yüklenemedi.', 'hata')
   } finally {
     uyeYukleniyor.value = false
+  }
+}
+
+async function demoTemizle() {
+  if (!confirm('Başlangıçta gelen tüm örnek (göstermelik) ilan, talep ve demo danışman silinecek. Gerçek ilanlarınıza ve üyelerinize dokunulmayacak. Devam edilsin mi?')) return
+  try {
+    const res = await api.delete('/admin/demo-temizle')
+    toast?.(res.data?.mesaj || 'Örnek veriler temizlendi.', 'basarili')
+    tumunuYukle()
+  } catch (err) {
+    toast?.(err.response?.data?.mesaj || 'Örnek veriler temizlenemedi.', 'hata')
   }
 }
 
@@ -475,9 +513,28 @@ onMounted(tumunuYukle)
 
 .admin-filtre-satir {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr auto;
+  grid-template-columns: 2fr 1fr 1.2fr 1fr auto;
   gap: 12px;
   align-items: end;
+}
+
+.db-durum-kutu {
+  padding: 12px 16px;
+  border-radius: 10px;
+  margin-bottom: 18px;
+  font-size: 0.88rem;
+}
+
+.db-kalici {
+  background: #e8f5e9;
+  border: 1px solid #a5d6a7;
+  color: #1b5e20;
+}
+
+.db-gecici {
+  background: #fff8e1;
+  border: 1px solid #ffe082;
+  color: #7c4a03;
 }
 
 @media (max-width: 820px) {
