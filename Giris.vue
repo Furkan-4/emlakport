@@ -47,12 +47,14 @@
         </div>
 
         <h2 class="auth-baslik">
-          {{ mod === 'giris' ? 'Tekrar Hoş Geldiniz' : 'Ücretsiz Hesap Oluştur' }}
+          {{ mod === 'giris' ? 'Tekrar Hoş Geldiniz' : mod === 'unuttum' ? 'Şifre Sıfırlama' : 'Ücretsiz Hesap Oluştur' }}
         </h2>
         <p class="auth-alt-baslik">
           {{ mod === 'giris'
             ? 'İlanlarını yönetmek için e-posta ve şifrenle giriş yap.'
-            : 'Hemen üye ol ve ilk ilanını birkaç saniyede yayınla.' }}
+            : mod === 'unuttum'
+              ? 'E-posta adresini gir, 6 haneli doğrulama koduyla şifreni yenile.'
+              : 'Hemen üye ol ve ilk ilanını birkaç saniyede yayınla.' }}
         </p>
 
         <!-- Genel Hata -->
@@ -77,8 +79,13 @@
           </div>
 
           <div class="form-grup">
-            <label for="giris-password">Şifre</label>
-            <div class="sifre-alani">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <label for="giris-password" style="margin-bottom:0;">Şifre</label>
+              <button type="button" class="link-btn" style="font-size:0.8rem;" @click="modDegistir('unuttum')">
+                Şifremi Unuttum?
+              </button>
+            </div>
+            <div class="sifre-alani" style="margin-top:6px;">
               <input
                 id="giris-password"
                 :type="sifreGoster ? 'text' : 'password'"
@@ -125,8 +132,86 @@
           </div>
         </form>
 
+        <!-- ŞİFREMİ UNUTTUM (2 ADIMLI) -->
+        <form v-if="mod === 'unuttum'" @submit.prevent="unuttumAdim === 1 ? kodGonder() : sifreYenile()" novalidate>
+          <div v-if="unuttumBilgi" style="background:#e8f5e9; border:1px solid #a5d6a7; color:#1b5e20; padding:12px 14px; border-radius:8px; font-size:0.88rem; margin-bottom:16px;">
+            ✓ {{ unuttumBilgi }}
+            <div v-if="testKodu" style="margin-top:6px; font-weight:800; font-size:1rem;">
+              Test Doğrulama Kodu: {{ testKodu }}
+            </div>
+          </div>
+
+          <div class="form-grup">
+            <label for="reset-email">Kayıtlı E-posta Adresi</label>
+            <input
+              id="reset-email"
+              type="email"
+              class="form-input"
+              v-model="resetForm.email"
+              :disabled="unuttumAdim === 2"
+              placeholder="ornek@email.com"
+              required
+            />
+          </div>
+
+          <template v-if="unuttumAdim === 2">
+            <div class="form-grup">
+              <label for="reset-kod">6 Haneli Doğrulama Kodu</label>
+              <input
+                id="reset-kod"
+                type="text"
+                class="form-input"
+                v-model="resetForm.kod"
+                maxlength="6"
+                placeholder="123456"
+                style="letter-spacing:4px; font-weight:700; text-align:center;"
+              />
+            </div>
+
+            <div class="form-satir">
+              <div class="form-grup">
+                <label for="reset-pass">Yeni Şifre</label>
+                <input
+                  id="reset-pass"
+                  type="password"
+                  class="form-input"
+                  v-model="resetForm.password"
+                  placeholder="En az 6 karakter"
+                />
+              </div>
+              <div class="form-grup">
+                <label for="reset-pass2">Yeni Şifre Tekrar</label>
+                <input
+                  id="reset-pass2"
+                  type="password"
+                  class="form-input"
+                  v-model="resetForm.password_tekrar"
+                  placeholder="Şifreyi tekrar yazın"
+                />
+              </div>
+            </div>
+          </template>
+
+          <button
+            type="submit"
+            class="btn btn--birincil btn--blok btn--buyuk"
+            :disabled="resetYukleniyor"
+          >
+            <span v-if="resetYukleniyor" class="yukleniyor-kucuk"></span>
+            {{ unuttumAdim === 1
+              ? (resetYukleniyor ? 'Gönderiliyor...' : 'Doğrulama Kodu Gönder')
+              : (resetYukleniyor ? 'Güncelleniyor...' : 'Şifremi Güncelle') }}
+          </button>
+
+          <p class="auth-alt-gecis">
+            <button type="button" class="link-btn" @click="modDegistir('giris')">
+              ← Giriş ekranına dön
+            </button>
+          </p>
+        </form>
+
         <!-- KAYIT FORMU -->
-        <form v-else @submit.prevent="kayitOl" novalidate>
+        <form v-else-if="mod === 'kayit'" @submit.prevent="kayitOl" novalidate>
           <div class="form-satir">
             <div class="form-grup">
               <label for="kayit-ad">Ad *</label>
@@ -241,6 +326,7 @@
 import { ref, reactive, inject, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore, useSiteStore } from '../../store/index.js'
+import api from '../../services/api.js'
 
 const router    = useRouter()
 const route     = useRoute()
@@ -251,6 +337,17 @@ const toast     = inject('toast', null)
 const mod              = ref(route.query.tab === 'kayit' ? 'kayit' : 'giris')
 const sifreGoster      = ref(false)
 const kayitSifreGoster = ref(false)
+const unuttumAdim      = ref(1)
+const resetYukleniyor  = ref(false)
+const unuttumBilgi     = ref('')
+const testKodu         = ref('')
+
+const resetForm = reactive({
+  email: '',
+  kod: '',
+  password: '',
+  password_tekrar: '',
+})
 
 const form = reactive({ email: '', password: '' })
 const hatalar = reactive({ email: '', password: '' })
@@ -279,8 +376,67 @@ watch(() => route.query.tab, (val) => {
 function modDegistir(yeniMod) {
   mod.value = yeniMod
   authStore.hata = null
+  unuttumAdim.value = 1
+  unuttumBilgi.value = ''
+  testKodu.value = ''
   Object.keys(hatalar).forEach(k => { hatalar[k] = '' })
   Object.keys(kayitHatalar).forEach(k => { kayitHatalar[k] = '' })
+}
+
+async function kodGonder() {
+  authStore.hata = null
+  unuttumBilgi.value = ''
+  testKodu.value = ''
+  if (!resetForm.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetForm.email.trim())) {
+    authStore.hata = 'Lütfen geçerli bir e-posta adresi giriniz.'
+    return
+  }
+  resetYukleniyor.value = true
+  try {
+    const res = await api.post('/sifremi-unuttum', { email: resetForm.email.trim() })
+    unuttumBilgi.value = res.data?.mesaj || 'Doğrulama kodu oluşturuldu.'
+    testKodu.value = res.data?.test_kodu || ''
+    unuttumAdim.value = 2
+  } catch (err) {
+    authStore.hata = err.response?.data?.mesaj || 'Doğrulama kodu gönderilemedi.'
+  } finally {
+    resetYukleniyor.value = false
+  }
+}
+
+async function sifreYenile() {
+  authStore.hata = null
+  if (!/^\d{6}$/.test(resetForm.kod.trim())) {
+    authStore.hata = 'Lütfen 6 haneli doğrulama kodunu giriniz.'
+    return
+  }
+  if (!resetForm.password || resetForm.password.length < 6) {
+    authStore.hata = 'Yeni şifre en az 6 karakter olmalıdır.'
+    return
+  }
+  if (resetForm.password !== resetForm.password_tekrar) {
+    authStore.hata = 'Şifreler birbiriyle eşleşmiyor.'
+    return
+  }
+  resetYukleniyor.value = true
+  try {
+    const res = await api.post('/sifre-sifirla', {
+      email: resetForm.email.trim(),
+      kod: resetForm.kod.trim(),
+      password: resetForm.password,
+    })
+    toast?.(res.data?.mesaj || 'Şifreniz güncellendi!', 'basarili')
+    form.email = resetForm.email.trim()
+    form.password = ''
+    resetForm.kod = ''
+    resetForm.password = ''
+    resetForm.password_tekrar = ''
+    modDegistir('giris')
+  } catch (err) {
+    authStore.hata = err.response?.data?.mesaj || 'Şifre sıfırlanamadı.'
+  } finally {
+    resetYukleniyor.value = false
+  }
 }
 
 function demoDoldur() {

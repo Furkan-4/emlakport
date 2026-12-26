@@ -64,6 +64,19 @@
           Profil & Ayarlar
         </RouterLink>
 
+        <template v-if="authStore.emlakci?.rol === 'admin'">
+          <div class="panel-sidebar__menu-baslik">Yönetici</div>
+          <RouterLink
+            to="/panel/admin"
+            class="panel-sidebar__link"
+            active-class="router-link-active"
+            @click="sidebarAcik = false"
+          >
+            <span class="panel-sidebar__link-ikon">👑</span>
+            Admin Yönetimi
+          </RouterLink>
+        </template>
+
         <div class="panel-sidebar__menu-baslik">Genel</div>
         <RouterLink to="/" class="panel-sidebar__link" @click="sidebarAcik = false">
           <span class="panel-sidebar__link-ikon">🌐</span>

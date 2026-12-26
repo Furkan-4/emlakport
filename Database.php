@@ -306,10 +306,22 @@ class Database
             );
         ");
 
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS password_resets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL,
+                code_hash TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                used INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            );
+        ");
+
         $pdo->exec("CREATE INDEX IF NOT EXISTS idx_ilanlar_filtre ON ilanlar(aktif, deleted_at, tur, mulk_tipi, sehir);");
         $pdo->exec("CREATE INDEX IF NOT EXISTS idx_ilanlar_emlakci ON ilanlar(emlakci_id, deleted_at);");
         $pdo->exec("CREATE INDEX IF NOT EXISTS idx_fotolar_ilan ON ilan_fotolar(ilan_id, sira);");
         $pdo->exec("CREATE INDEX IF NOT EXISTS idx_talepler_emlakci ON musteri_talepleri(emlakci_id, durum);");
+        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_resets_email ON password_resets(email);");
     }
 
     private static function initializePgsqlSchema(PDO $pdo): void
@@ -408,6 +420,17 @@ class Database
             CREATE TABLE IF NOT EXISTS site_ayarlari (
                 ayar_anahtar VARCHAR(100) PRIMARY KEY,
                 ayar_deger TEXT
+            );
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS password_resets (
+                id SERIAL PRIMARY KEY,
+                email VARCHAR(191) NOT NULL,
+                code_hash VARCHAR(255) NOT NULL,
+                expires_at BIGINT NOT NULL,
+                used SMALLINT NOT NULL DEFAULT 0,
+                created_at VARCHAR(40)
             );
         ");
     }
@@ -519,6 +542,19 @@ class Database
                 ayar_anahtar VARCHAR(100) NOT NULL,
                 ayar_deger TEXT,
                 PRIMARY KEY (ayar_anahtar)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        ");
+
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS password_resets (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                email VARCHAR(191) NOT NULL,
+                code_hash VARCHAR(255) NOT NULL,
+                expires_at BIGINT NOT NULL,
+                used TINYINT(1) NOT NULL DEFAULT 0,
+                created_at VARCHAR(40) DEFAULT NULL,
+                PRIMARY KEY (id),
+                KEY idx_resets_email (email)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
         ");
     }

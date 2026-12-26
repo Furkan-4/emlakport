@@ -70,6 +70,10 @@ class ApiApp
                 $this->getAyarlar();
                 return;
             }
+            if ($method === 'GET' && $route === '/anasayfa-ozet') {
+                $this->anasayfaOzet();
+                return;
+            }
 
             // Auth Public
             if ($method === 'POST' && $route === '/giris') {
@@ -80,6 +84,14 @@ class ApiApp
                 $this->kayit();
                 return;
             }
+            if ($method === 'POST' && $route === '/sifremi-unuttum') {
+                $this->sifremiUnuttum();
+                return;
+            }
+            if ($method === 'POST' && $route === '/sifre-sifirla') {
+                $this->sifreSifirla();
+                return;
+            }
 
             // İlanlar Public
             if ($method === 'GET' && $route === '/ilanlar') {
@@ -88,6 +100,10 @@ class ApiApp
             }
             if ($method === 'GET' && $route === '/ilanlar/one-cikanlar') {
                 $this->oneCikanlar();
+                return;
+            }
+            if ($method === 'GET' && preg_match('#^/ilanlar/(\d+)/benzer$#', $route, $m)) {
+                $this->benzerIlanlar((int) $m[1]);
                 return;
             }
             if ($method === 'GET' && preg_match('#^/ilanlar/(\d+)$#', $route, $m)) {
@@ -145,6 +161,38 @@ class ApiApp
             if ($method === 'PUT' && $route === '/panel/ayarlar') {
                 $this->ayarlarGuncelle($user);
                 return;
+            }
+
+            // ─── YÖNETİCİ (ADMIN) ROTLARI ──────────────────────────────────────
+            if (str_starts_with($route, '/admin/')) {
+                if (!$this->isAdmin($user)) {
+                    $this->json(['basarili' => false, 'mesaj' => 'Bu işlem için yönetici (admin) yetkisi gereklidir.'], 403);
+                    return;
+                }
+                if ($method === 'GET' && $route === '/admin/ozet') {
+                    $this->adminOzet();
+                    return;
+                }
+                if ($method === 'GET' && $route === '/admin/kullanicilar') {
+                    $this->adminKullanicilar();
+                    return;
+                }
+                if ($method === 'PATCH' && preg_match('#^/admin/kullanicilar/(\d+)/durum$#', $route, $m)) {
+                    $this->adminKullaniciDurum($user, (int) $m[1]);
+                    return;
+                }
+                if ($method === 'PATCH' && preg_match('#^/admin/kullanicilar/(\d+)/rol$#', $route, $m)) {
+                    $this->adminKullaniciRol($user, (int) $m[1]);
+                    return;
+                }
+                if ($method === 'DELETE' && preg_match('#^/admin/kullanicilar/(\d+)$#', $route, $m)) {
+                    $this->adminKullaniciSil($user, (int) $m[1]);
+                    return;
+                }
+                if ($method === 'GET' && $route === '/admin/ilanlar') {
+                    $this->adminIlanlar();
+                    return;
+                }
             }
 
             // İlan CRUD
@@ -292,6 +340,158 @@ class ApiApp
             'token' => $token,
             'emlakci' => $this->formatEmlakci($emlakci),
         ], 201);
+    }
+
+    private function sifremiUnuttum(): void
+    {
+        $input = $this->getInput();
+        $email = trim((string) ($input['email'] ?? ''));
+
+        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $this->json(['basarili' => false, 'mesaj' => 'Lütfen geçerli bir e-posta adresi giriniz.'], 422);
+            return;
+        }
+
+        $stmt = $this->pdo->prepare('SELECT id, ad, email FROM emlakciler WHERE email = ? AND aktif = 1 LIMIT 1');
+        $stmt->execute([$email]);
+        $user = $stmt->fetch();
+
+        // Kullanıcı var mı bilgisini dışarı sızdırmadan güvenli mesaj ver
+        if (!$user) {
+            $this->json([
+                'basarili' => true,
+                'eposta_gonderildi' => true,
+                'mesaj' => 'Bu e-posta adresi sistemimizde kayıtlıysa 6 haneli sıfırlama kodu gönderildi.',
+            ]);
+            return;
+        }
+
+        // Eski kullanılmamış kodları iptal et
+        $this->pdo->prepare('UPDATE password_resets SET used = 1 WHERE email = ?')->execute([$email]);
+
+        $code = (string) random_int(100000, 999999);
+        $codeHash = password_hash($code, PASSWORD_BCRYPT);
+        $expiresAt = time() + 1800; // 30 dakika
+
+        $this->pdo->prepare('INSERT INTO password_resets (email, code_hash, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)')
+            ->execute([$email, $codeHash, $expiresAt, date('Y-m-d H:i:s')]);
+
+        $sent = $this->sendResetEmail($email, (string) $user['ad'], $code);
+
+        $host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+        $isLocal = str_starts_with($host, '127.0.0.1') || str_starts_with($host, 'localhost');
+        $showCode = $isLocal || in_array(strtolower((string) (getenv('SHOW_RESET_CODE') ?: '')), ['1', 'true', 'yes'], true);
+
+        $payload = [
+            'basarili' => true,
+            'eposta_gonderildi' => $sent,
+            'mesaj' => $sent
+                ? '6 haneli doğrulama kodu e-posta adresinize gönderildi. 30 dakika içinde kullanabilirsiniz.'
+                : ($showCode
+                    ? 'Yerel test ortamında e-posta servisi yapılandırılmadığı için doğrulama kodu aşağıda gösterilmiştir.'
+                    : 'Sıfırlama kodu oluşturuldu ancak canlı e-posta servisi (RESEND_API_KEY) henüz yapılandırılmadı. Lütfen site yöneticisiyle iletişime geçin.'),
+        ];
+
+        if (!$sent && $showCode) {
+            $payload['test_kodu'] = $code;
+        }
+
+        $this->json($payload);
+    }
+
+    private function sifreSifirla(): void
+    {
+        $input = $this->getInput();
+        $email = trim((string) ($input['email'] ?? ''));
+        $kod = trim((string) ($input['kod'] ?? ''));
+        $password = (string) ($input['password'] ?? '');
+
+        if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $this->json(['basarili' => false, 'mesaj' => 'Geçerli bir e-posta adresi giriniz.'], 422);
+            return;
+        }
+        if (!preg_match('/^\d{6}$/', $kod)) {
+            $this->json(['basarili' => false, 'mesaj' => 'Lütfen 6 haneli doğrulama kodunu giriniz.'], 422);
+            return;
+        }
+        if (strlen($password) < 6) {
+            $this->json(['basarili' => false, 'mesaj' => 'Yeni şifre en az 6 karakter olmalıdır.'], 422);
+            return;
+        }
+
+        $stmt = $this->pdo->prepare('
+            SELECT * FROM password_resets
+            WHERE email = ? AND used = 0 AND expires_at >= ?
+            ORDER BY id DESC LIMIT 1
+        ');
+        $stmt->execute([$email, time()]);
+        $reset = $stmt->fetch();
+
+        if (!$reset || !password_verify($kod, (string) $reset['code_hash'])) {
+            $this->json(['basarili' => false, 'mesaj' => 'Doğrulama kodu geçersiz veya süresi dolmuş.'], 422);
+            return;
+        }
+
+        $userStmt = $this->pdo->prepare('SELECT id FROM emlakciler WHERE email = ? LIMIT 1');
+        $userStmt->execute([$email]);
+        $userId = $userStmt->fetchColumn();
+        if (!$userId) {
+            $this->json(['basarili' => false, 'mesaj' => 'Hesap bulunamadı.'], 404);
+            return;
+        }
+
+        // Şifreyi güncelle, kodu kullanıldı işaretle, eski oturum tokenlarını iptal et
+        $this->pdo->prepare('UPDATE emlakciler SET password = ?, updated_at = ? WHERE id = ?')
+            ->execute([password_hash($password, PASSWORD_BCRYPT), date('Y-m-d H:i:s'), (int) $userId]);
+        $this->pdo->prepare('UPDATE password_resets SET used = 1 WHERE email = ?')->execute([$email]);
+        $this->pdo->prepare('DELETE FROM personal_access_tokens WHERE emlakci_id = ?')->execute([(int) $userId]);
+
+        $this->json([
+            'basarili' => true,
+            'mesaj' => 'Şifreniz başarıyla güncellendi! Yeni şifrenizle giriş yapabilirsiniz.',
+        ]);
+    }
+
+    private function sendResetEmail(string $toEmail, string $name, string $code): bool
+    {
+        $resendKey = trim((string) (getenv('RESEND_API_KEY') ?: ''));
+        if ($resendKey === '') {
+            return false;
+        }
+
+        $fromEmail = trim((string) (getenv('MAIL_FROM') ?: 'EmlakPort <onboarding@resend.dev>'));
+        $subject = 'EmlakPort — Şifre Sıfırlama Kodunuz';
+        $html = "<div style=\"font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:12px;\">"
+            . "<h2 style=\"color:#1a237e;margin-top:0;\">Şifre Sıfırlama Talebi</h2>"
+            . "<p>Merhaba " . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . ",</p>"
+            . "<p>Şifrenizi yenilemek için aşağıdaki 6 haneli kodu kullanın (30 dakika geçerlidir):</p>"
+            . "<div style=\"font-size:28px;font-weight:800;letter-spacing:6px;background:#e8eaf6;color:#1a237e;padding:14px 20px;border-radius:8px;text-align:center;margin:20px 0;\">{$code}</div>"
+            . "<p style=\"color:#6b7280;font-size:13px;\">Bu işlemi siz yapmadıysanız bu e-postayı görmezden gelebilirsiniz.</p>"
+            . "</div>";
+
+        $payload = json_encode([
+            'from' => $fromEmail,
+            'to' => [$toEmail],
+            'subject' => $subject,
+            'html' => $html,
+        ]);
+
+        $ctx = stream_context_create([
+            'http' => [
+                'method' => 'POST',
+                'header' => "Authorization: Bearer {$resendKey}\r\nContent-Type: application/json\r\n",
+                'content' => $payload,
+                'timeout' => 8,
+                'ignore_errors' => true,
+            ],
+        ]);
+
+        $resp = @file_get_contents('https://api.resend.com/emails', false, $ctx);
+        if ($resp === false) {
+            return false;
+        }
+        $decoded = json_decode($resp, true);
+        return is_array($decoded) && !empty($decoded['id']);
     }
 
     private function cikis(): void
@@ -495,6 +695,108 @@ class ApiApp
         ]);
     }
 
+    private function anasayfaOzet(): void
+    {
+        $statsRow = $this->pdo->query("
+            SELECT
+                COUNT(*) AS toplam_ilan,
+                SUM(CASE WHEN tur = 'satilik' THEN 1 ELSE 0 END) AS satilik_ilan,
+                SUM(CASE WHEN tur = 'kiralik' THEN 1 ELSE 0 END) AS kiralik_ilan,
+                COUNT(DISTINCT LOWER(sehir)) AS sehir_sayisi
+            FROM ilanlar
+            WHERE deleted_at IS NULL AND aktif = 1
+        ")->fetch() ?: [];
+
+        $danismanSayisi = (int) $this->pdo->query("SELECT COUNT(*) FROM emlakciler WHERE aktif = 1")->fetchColumn();
+
+        $sehirTanimi = [
+            ['anahtar' => 'istanbul', 'ad' => 'İstanbul', 'filtre_tip' => 'sehir', 'filtre_deger' => 'İstanbul'],
+            ['anahtar' => 'bodrum',   'ad' => 'Bodrum',   'filtre_tip' => 'ilce',  'filtre_deger' => 'Bodrum'],
+            ['anahtar' => 'izmir',    'ad' => 'İzmir',    'filtre_tip' => 'sehir', 'filtre_deger' => 'İzmir'],
+            ['anahtar' => 'ankara',   'ad' => 'Ankara',   'filtre_tip' => 'sehir', 'filtre_deger' => 'Ankara'],
+            ['anahtar' => 'antalya',  'ad' => 'Antalya',  'filtre_tip' => 'sehir', 'filtre_deger' => 'Antalya'],
+        ];
+
+        $sehirCounts = [];
+        foreach ($sehirTanimi as $s) {
+            if ($s['filtre_tip'] === 'ilce') {
+                $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM ilanlar WHERE deleted_at IS NULL AND aktif = 1 AND LOWER(COALESCE(ilce, '')) LIKE LOWER(?)");
+            } else {
+                $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM ilanlar WHERE deleted_at IS NULL AND aktif = 1 AND LOWER(sehir) LIKE LOWER(?)");
+            }
+            $stmt->execute(['%' . $s['filtre_deger'] . '%']);
+            $sehirCounts[$s['anahtar']] = (int) $stmt->fetchColumn();
+        }
+
+        $sonSql = "
+            SELECT i.*, e.ad AS e_ad, e.soyad AS e_soyad, e.unvan AS e_unvan, e.telefon AS e_telefon, e.whatsapp AS e_whatsapp, e.foto AS e_foto
+            FROM ilanlar i
+            LEFT JOIN emlakciler e ON e.id = i.emlakci_id
+            WHERE i.deleted_at IS NULL AND i.aktif = 1
+            ORDER BY i.created_at DESC, i.id DESC
+            LIMIT 6
+        ";
+        $sonRows = $this->pdo->query($sonSql)->fetchAll();
+
+        $this->json([
+            'basarili' => true,
+            'data' => [
+                'istatistikler' => [
+                    'toplam_ilan' => (int) ($statsRow['toplam_ilan'] ?? 0),
+                    'satilik_ilan' => (int) ($statsRow['satilik_ilan'] ?? 0),
+                    'kiralik_ilan' => (int) ($statsRow['kiralik_ilan'] ?? 0),
+                    'sehir_sayisi' => (int) ($statsRow['sehir_sayisi'] ?? 0),
+                    'danisman_sayisi' => $danismanSayisi,
+                ],
+                'sehir_sayilari' => $sehirCounts,
+                'son_ilanlar' => $this->hydrateListings($sonRows, false),
+            ],
+        ]);
+    }
+
+    private function benzerIlanlar(int $id): void
+    {
+        $stmt = $this->pdo->prepare('SELECT id, sehir, tur, mulk_tipi FROM ilanlar WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $stmt->execute([$id]);
+        $current = $stmt->fetch();
+
+        if (!$current) {
+            $this->json(['basarili' => true, 'data' => []]);
+            return;
+        }
+
+        // Önce aynı şehir + aynı tür, sonra aynı tür, en son güncel ilanlar (maks. 3 adet)
+        $sql = "
+            SELECT i.*, e.ad AS e_ad, e.soyad AS e_soyad, e.unvan AS e_unvan, e.telefon AS e_telefon, e.whatsapp AS e_whatsapp, e.foto AS e_foto,
+                CASE
+                    WHEN LOWER(i.sehir) = LOWER(?) AND i.tur = ? AND i.mulk_tipi = ? THEN 1
+                    WHEN LOWER(i.sehir) = LOWER(?) AND i.tur = ? THEN 2
+                    WHEN LOWER(i.sehir) = LOWER(?) THEN 3
+                    WHEN i.tur = ? THEN 4
+                    ELSE 5
+                END AS oncelik
+            FROM ilanlar i
+            LEFT JOIN emlakciler e ON e.id = i.emlakci_id
+            WHERE i.deleted_at IS NULL AND i.aktif = 1 AND i.id <> ?
+            ORDER BY oncelik ASC, i.created_at DESC, i.id DESC
+            LIMIT 3
+        ";
+        $s = $this->pdo->prepare($sql);
+        $s->execute([
+            $current['sehir'], $current['tur'], $current['mulk_tipi'],
+            $current['sehir'], $current['tur'],
+            $current['sehir'],
+            $current['tur'],
+            $id,
+        ]);
+        $rows = $s->fetchAll();
+
+        $this->json([
+            'basarili' => true,
+            'data' => $this->hydrateListings($rows, false),
+        ]);
+    }
+
     private function ilanShow(int $id): void
     {
         $user = $this->authenticate();
@@ -515,8 +817,8 @@ class ApiApp
             return;
         }
 
-        // Pasif ilanları sadece sahibi görebilir
-        $isOwner = $user && ((int) $user['id'] === (int) $row['emlakci_id']);
+        // Pasif ilanları sahibi veya admin görebilir
+        $isOwner = $user && (((int) $user['id'] === (int) $row['emlakci_id']) || $this->isAdmin($user));
         if (!(int) $row['aktif'] && !$isOwner) {
             $this->json(['basarili' => false, 'mesaj' => 'İlan bulunamadı veya yayında değil.'], 404);
             return;
@@ -723,8 +1025,13 @@ class ApiApp
 
     private function ilanUpdate(array $user, int $id): void
     {
-        $stmt = $this->pdo->prepare('SELECT * FROM ilanlar WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
-        $stmt->execute([$id, (int) $user['id']]);
+        if ($this->isAdmin($user)) {
+            $stmt = $this->pdo->prepare('SELECT * FROM ilanlar WHERE id = ? AND deleted_at IS NULL');
+            $stmt->execute([$id]);
+        } else {
+            $stmt = $this->pdo->prepare('SELECT * FROM ilanlar WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
+            $stmt->execute([$id, (int) $user['id']]);
+        }
         $existing = $stmt->fetch();
 
         if (!$existing) {
@@ -791,9 +1098,14 @@ class ApiApp
 
     private function ilanDestroy(array $user, int $id): void
     {
-        $stmt = $this->pdo->prepare('UPDATE ilanlar SET deleted_at = ?, updated_at = ? WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
         $now = date('Y-m-d H:i:s');
-        $stmt->execute([$now, $now, $id, (int) $user['id']]);
+        if ($this->isAdmin($user)) {
+            $stmt = $this->pdo->prepare('UPDATE ilanlar SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL');
+            $stmt->execute([$now, $now, $id]);
+        } else {
+            $stmt = $this->pdo->prepare('UPDATE ilanlar SET deleted_at = ?, updated_at = ? WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
+            $stmt->execute([$now, $now, $id, (int) $user['id']]);
+        }
 
         if ($stmt->rowCount() === 0) {
             $this->json(['basarili' => false, 'mesaj' => 'İlan bulunamadı veya yetkiniz yok.'], 404);
@@ -805,8 +1117,13 @@ class ApiApp
 
     private function ilanDurumDegistir(array $user, int $id): void
     {
-        $stmt = $this->pdo->prepare('SELECT aktif FROM ilanlar WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
-        $stmt->execute([$id, (int) $user['id']]);
+        if ($this->isAdmin($user)) {
+            $stmt = $this->pdo->prepare('SELECT aktif FROM ilanlar WHERE id = ? AND deleted_at IS NULL');
+            $stmt->execute([$id]);
+        } else {
+            $stmt = $this->pdo->prepare('SELECT aktif FROM ilanlar WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
+            $stmt->execute([$id, (int) $user['id']]);
+        }
         $row = $stmt->fetch();
 
         if (!$row) {
@@ -826,8 +1143,13 @@ class ApiApp
 
     private function ilanOneCikanDegistir(array $user, int $id): void
     {
-        $stmt = $this->pdo->prepare('SELECT one_cikan FROM ilanlar WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
-        $stmt->execute([$id, (int) $user['id']]);
+        if ($this->isAdmin($user)) {
+            $stmt = $this->pdo->prepare('SELECT one_cikan FROM ilanlar WHERE id = ? AND deleted_at IS NULL');
+            $stmt->execute([$id]);
+        } else {
+            $stmt = $this->pdo->prepare('SELECT one_cikan FROM ilanlar WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
+            $stmt->execute([$id, (int) $user['id']]);
+        }
         $row = $stmt->fetch();
 
         if (!$row) {
@@ -849,8 +1171,13 @@ class ApiApp
 
     private function fotoStore(array $user, int $ilanId): void
     {
-        $stmt = $this->pdo->prepare('SELECT id FROM ilanlar WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
-        $stmt->execute([$ilanId, (int) $user['id']]);
+        if ($this->isAdmin($user)) {
+            $stmt = $this->pdo->prepare('SELECT id FROM ilanlar WHERE id = ? AND deleted_at IS NULL');
+            $stmt->execute([$ilanId]);
+        } else {
+            $stmt = $this->pdo->prepare('SELECT id FROM ilanlar WHERE id = ? AND emlakci_id = ? AND deleted_at IS NULL');
+            $stmt->execute([$ilanId, (int) $user['id']]);
+        }
         if (!$stmt->fetch()) {
             $this->json(['basarili' => false, 'mesaj' => 'İlan bulunamadı veya yetkiniz yok.'], 404);
             return;
@@ -886,7 +1213,7 @@ class ApiApp
             $this->json(['basarili' => false, 'mesaj' => 'Fotoğraf bulunamadı.'], 404);
             return;
         }
-        if ((int) $foto['emlakci_id'] !== (int) $user['id']) {
+        if ((int) $foto['emlakci_id'] !== (int) $user['id'] && !$this->isAdmin($user)) {
             $this->json(['basarili' => false, 'mesaj' => 'Bu fotoğrafı silme yetkiniz yok.'], 403);
             return;
         }
@@ -1031,6 +1358,11 @@ class ApiApp
 
     private function ayarlarGuncelle(array $user): void
     {
+        if (!$this->isAdmin($user)) {
+            $this->json(['basarili' => false, 'mesaj' => 'Site ayarlarını sadece yönetici güncelleyebilir.'], 403);
+            return;
+        }
+
         $input = $this->getInput();
         $izinli = ['site_adi', 'site_slogan', 'ofis_telefon', 'ofis_whatsapp', 'ofis_email', 'ofis_adres'];
 
@@ -1041,6 +1373,197 @@ class ApiApp
         }
 
         $this->getAyarlar();
+    }
+
+    // ─── YÖNETİCİ (ADMIN) HANDLERS ──────────────────────────────────────────────
+
+    private function isAdmin(array $user): bool
+    {
+        return strtolower((string) ($user['rol'] ?? 'danisman')) === 'admin';
+    }
+
+    private function adminOzet(): void
+    {
+        $uRow = $this->pdo->query("
+            SELECT
+                COUNT(*) AS toplam_uye,
+                SUM(CASE WHEN aktif = 1 THEN 1 ELSE 0 END) AS aktif_uye,
+                SUM(CASE WHEN rol = 'admin' THEN 1 ELSE 0 END) AS admin_sayisi
+            FROM emlakciler
+        ")->fetch() ?: [];
+
+        $iRow = $this->pdo->query("
+            SELECT
+                COUNT(*) AS toplam_ilan,
+                SUM(CASE WHEN aktif = 1 THEN 1 ELSE 0 END) AS aktif_ilan,
+                SUM(CASE WHEN aktif = 0 THEN 1 ELSE 0 END) AS pasif_ilan,
+                SUM(CASE WHEN one_cikan = 1 THEN 1 ELSE 0 END) AS one_cikan_ilan,
+                COALESCE(SUM(goruntulenme), 0) AS toplam_goruntulenme
+            FROM ilanlar
+            WHERE deleted_at IS NULL
+        ")->fetch() ?: [];
+
+        $tRow = $this->pdo->query("
+            SELECT
+                COUNT(*) AS toplam_talep,
+                SUM(CASE WHEN durum = 'yeni' THEN 1 ELSE 0 END) AS yeni_talep
+            FROM musteri_talepleri
+        ")->fetch() ?: [];
+
+        $this->json([
+            'basarili' => true,
+            'data' => [
+                'toplam_uye' => (int) ($uRow['toplam_uye'] ?? 0),
+                'aktif_uye' => (int) ($uRow['aktif_uye'] ?? 0),
+                'admin_sayisi' => (int) ($uRow['admin_sayisi'] ?? 0),
+                'toplam_ilan' => (int) ($iRow['toplam_ilan'] ?? 0),
+                'aktif_ilan' => (int) ($iRow['aktif_ilan'] ?? 0),
+                'pasif_ilan' => (int) ($iRow['pasif_ilan'] ?? 0),
+                'one_cikan_ilan' => (int) ($iRow['one_cikan_ilan'] ?? 0),
+                'toplam_goruntulenme' => (int) ($iRow['toplam_goruntulenme'] ?? 0),
+                'toplam_talep' => (int) ($tRow['toplam_talep'] ?? 0),
+                'yeni_talep' => (int) ($tRow['yeni_talep'] ?? 0),
+            ],
+        ]);
+    }
+
+    private function adminKullanicilar(): void
+    {
+        $sql = "
+            SELECT
+                e.id, e.ad, e.soyad, e.unvan, e.email, e.telefon, e.rol, e.aktif, e.created_at,
+                (SELECT COUNT(*) FROM ilanlar i WHERE i.emlakci_id = e.id AND i.deleted_at IS NULL) AS ilan_sayisi
+            FROM emlakciler e
+            ORDER BY e.id DESC
+        ";
+        $rows = $this->pdo->query($sql)->fetchAll();
+        $data = array_map(fn($r) => [
+            'id' => (int) $r['id'],
+            'ad' => $r['ad'],
+            'soyad' => $r['soyad'],
+            'unvan' => $r['unvan'] ?? 'Gayrimenkul Danışmanı',
+            'email' => $r['email'],
+            'telefon' => $r['telefon'],
+            'rol' => $r['rol'] ?? 'danisman',
+            'aktif' => (bool) $r['aktif'],
+            'ilan_sayisi' => (int) ($r['ilan_sayisi'] ?? 0),
+            'created_at' => $r['created_at'],
+        ], $rows);
+
+        $this->json(['basarili' => true, 'data' => $data]);
+    }
+
+    private function adminKullaniciDurum(array $admin, int $id): void
+    {
+        if ((int) $admin['id'] === $id) {
+            $this->json(['basarili' => false, 'mesaj' => 'Kendi hesabınızı pasif duruma getiremezsiniz.'], 422);
+            return;
+        }
+        $stmt = $this->pdo->prepare('SELECT aktif FROM emlakciler WHERE id = ? LIMIT 1');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            $this->json(['basarili' => false, 'mesaj' => 'Üye bulunamadı.'], 404);
+            return;
+        }
+        $yeni = (int) $row['aktif'] ? 0 : 1;
+        $this->pdo->prepare('UPDATE emlakciler SET aktif = ?, updated_at = ? WHERE id = ?')->execute([$yeni, date('Y-m-d H:i:s'), $id]);
+        if (!$yeni) {
+            $this->pdo->prepare('DELETE FROM personal_access_tokens WHERE emlakci_id = ?')->execute([$id]);
+        }
+        $this->json([
+            'basarili' => true,
+            'mesaj' => $yeni ? 'Üye aktif edildi.' : 'Üye pasif edildi ve oturumu kapatıldı.',
+            'aktif' => (bool) $yeni,
+        ]);
+    }
+
+    private function adminKullaniciRol(array $admin, int $id): void
+    {
+        if ((int) $admin['id'] === $id) {
+            $this->json(['basarili' => false, 'mesaj' => 'Kendi yetkinizi değiştiremezsiniz.'], 422);
+            return;
+        }
+        $input = $this->getInput();
+        $rol = strtolower(trim((string) ($input['rol'] ?? '')));
+        if (!in_array($rol, ['admin', 'danisman'], true)) {
+            $this->json(['basarili' => false, 'mesaj' => 'Geçersiz rol.'], 422);
+            return;
+        }
+        $stmt = $this->pdo->prepare('UPDATE emlakciler SET rol = ?, updated_at = ? WHERE id = ?');
+        $stmt->execute([$rol, date('Y-m-d H:i:s'), $id]);
+        if ($stmt->rowCount() === 0) {
+            $this->json(['basarili' => false, 'mesaj' => 'Üye bulunamadı.'], 404);
+            return;
+        }
+        $this->json(['basarili' => true, 'mesaj' => 'Üye yetkisi güncellendi.', 'rol' => $rol]);
+    }
+
+    private function adminKullaniciSil(array $admin, int $id): void
+    {
+        if ((int) $admin['id'] === $id) {
+            $this->json(['basarili' => false, 'mesaj' => 'Kendi hesabınızı silemezsiniz.'], 422);
+            return;
+        }
+        $stmt = $this->pdo->prepare('DELETE FROM emlakciler WHERE id = ?');
+        $stmt->execute([$id]);
+        if ($stmt->rowCount() === 0) {
+            $this->json(['basarili' => false, 'mesaj' => 'Üye bulunamadı.'], 404);
+            return;
+        }
+        $this->json(['basarili' => true, 'mesaj' => 'Üye ve ilanları silindi.']);
+    }
+
+    private function adminIlanlar(): void
+    {
+        $where = ['i.deleted_at IS NULL'];
+        $params = [];
+
+        if (!empty($_GET['q'])) {
+            $q = '%' . trim((string) $_GET['q']) . '%';
+            $where[] = "(LOWER(i.baslik) LIKE LOWER(?) OR LOWER(i.sehir) LIKE LOWER(?) OR LOWER(COALESCE(i.ilce, '')) LIKE LOWER(?) OR LOWER(COALESCE(e.ad, '')) LIKE LOWER(?) OR LOWER(COALESCE(e.soyad, '')) LIKE LOWER(?))";
+            array_push($params, $q, $q, $q, $q, $q);
+        }
+        if (!empty($_GET['tur'])) {
+            $where[] = 'i.tur = ?';
+            $params[] = $_GET['tur'];
+        }
+        if (isset($_GET['aktif']) && $_GET['aktif'] !== '') {
+            $where[] = 'i.aktif = ?';
+            $params[] = (int) $_GET['aktif'];
+        }
+
+        $whereSql = implode(' AND ', $where);
+        $perPage = max(1, min(50, (int) ($_GET['per_page'] ?? 20)));
+        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $offset = ($page - 1) * $perPage;
+
+        $countStmt = $this->pdo->prepare("SELECT COUNT(*) FROM ilanlar i LEFT JOIN emlakciler e ON e.id = i.emlakci_id WHERE {$whereSql}");
+        $countStmt->execute($params);
+        $total = (int) $countStmt->fetchColumn();
+
+        $sql = "
+            SELECT i.*, e.ad AS e_ad, e.soyad AS e_soyad, e.unvan AS e_unvan, e.telefon AS e_telefon, e.whatsapp AS e_whatsapp, e.foto AS e_foto
+            FROM ilanlar i
+            LEFT JOIN emlakciler e ON e.id = i.emlakci_id
+            WHERE {$whereSql}
+            ORDER BY i.created_at DESC, i.id DESC
+            LIMIT {$perPage} OFFSET {$offset}
+        ";
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+
+        $this->json([
+            'basarili' => true,
+            'data' => $this->hydrateListings($rows, false),
+            'meta' => [
+                'toplam' => $total,
+                'sayfa' => $page,
+                'son_sayfa' => max(1, (int) ceil($total / $perPage)),
+                'per_page' => $perPage,
+            ],
+        ]);
     }
 
     // ─── HELPERS ────────────────────────────────────────────────────────────────
