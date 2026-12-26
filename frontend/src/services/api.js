@@ -22,18 +22,30 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 )
 
-// Response interceptor - 401 hatalarında yönlendir
+// Response interceptor - 401, 429 ve bağlantı hatalarını yönet
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const status = error.response?.status
+
+    if (status === 401) {
       localStorage.removeItem('token')
       localStorage.removeItem('emlakci')
-      // Giriş sayfasına yönlendir (Vue Router erişimi olmadan)
       if (window.location.pathname.startsWith('/panel')) {
         window.location.href = '/giris'
       }
+    } else if (status === 429) {
+      error.response.data = {
+        ...error.response.data,
+        mesaj: error.response.data?.mesaj || 'Çok fazla istek gönderildi. Lütfen birkaç dakika sonra tekrar deneyin.',
+      }
+    } else if (!error.response) {
+      error.response = {
+        status: 0,
+        data: { mesaj: 'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edin.' },
+      }
     }
+
     return Promise.reject(error)
   }
 )

@@ -75,20 +75,24 @@ class ApiApp
                 return;
             }
 
-            // Auth Public
+            // Auth Public (rate-limited)
             if ($method === 'POST' && $route === '/giris') {
+                if (!$this->checkRateLimit('giris', 20, 600)) return;
                 $this->giris();
                 return;
             }
             if ($method === 'POST' && $route === '/kayit') {
+                if (!$this->checkRateLimit('kayit', 10, 1800)) return;
                 $this->kayit();
                 return;
             }
             if ($method === 'POST' && $route === '/sifremi-unuttum') {
+                if (!$this->checkRateLimit('reset_req', 6, 900)) return;
                 $this->sifremiUnuttum();
                 return;
             }
             if ($method === 'POST' && $route === '/sifre-sifirla') {
+                if (!$this->checkRateLimit('reset_conf', 10, 900)) return;
                 $this->sifreSifirla();
                 return;
             }
@@ -111,8 +115,9 @@ class ApiApp
                 return;
             }
 
-            // Müşteri Talebi Public
+            // Müşteri Talebi Public (rate-limited)
             if ($method === 'POST' && $route === '/talepler') {
+                if (!$this->checkRateLimit('talep', 15, 600)) return;
                 $this->talepOlustur();
                 return;
             }
@@ -189,6 +194,10 @@ class ApiApp
                     $this->adminKullaniciSil($user, (int) $m[1]);
                     return;
                 }
+                if ($method === 'GET' && preg_match('#^/admin/kullanicilar/(\d+)/ilanlar$#', $route, $m)) {
+                    $this->adminKullaniciIlanlari((int) $m[1]);
+                    return;
+                }
                 if ($method === 'GET' && $route === '/admin/ilanlar') {
                     $this->adminIlanlar();
                     return;
@@ -237,11 +246,17 @@ class ApiApp
 
             $this->json(['basarili' => false, 'mesaj' => 'Endpoint bulunamadı: ' . $method . ' ' . $route], 404);
         } catch (\Throwable $e) {
-            $this->json([
+            error_log('[EmlakPort API] ' . $method . ' ' . $route . ' -> ' . $e->getMessage());
+            $host = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+            $isLocal = str_starts_with($host, '127.0.0.1') || str_starts_with($host, 'localhost');
+            $payload = [
                 'basarili' => false,
-                'mesaj' => 'Sunucu hatası oluştu.',
-                'detay' => $e->getMessage(),
-            ], 500);
+                'mesaj' => 'Sunucu hatası oluştu. Lütfen biraz sonra tekrar deneyin.',
+            ];
+            if ($isLocal) {
+                $payload['detay'] = $e->getMessage();
+            }
+            $this->json($payload, 500);
         }
     }
 
@@ -1625,6 +1640,44 @@ class ApiApp
         $this->json(['basarili' => true, 'mesaj' => 'Üye ve ilanları silindi.']);
     }
 
+    private function adminKullaniciIlanlari(int $id): void
+    {
+        $uStmt = $this->pdo->prepare('SELECT id, ad, soyad, unvan, email, telefon, rol, aktif, created_at FROM emlakciler WHERE id = ? LIMIT 1');
+        $uStmt->execute([$id]);
+        $uye = $uStmt->fetch();
+        if (!$uye) {
+            $this->json(['basarili' => false, 'mesaj' => 'Üye bulunamadı.'], 404);
+            return;
+        }
+
+        $sql = "
+            SELECT i.*, e.ad AS e_ad, e.soyad AS e_soyad, e.unvan AS e_unvan, e.telefon AS e_telefon, e.whatsapp AS e_whatsapp, e.foto AS e_foto
+            FROM ilanlar i
+            LEFT JOIN emlakciler e ON e.id = i.emlakci_id
+            WHERE i.emlakci_id = ? AND i.deleted_at IS NULL
+            ORDER BY i.created_at DESC, i.id DESC
+        ";
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$id]);
+        $rows = $stmt->fetchAll();
+
+        $this->json([
+            'basarili' => true,
+            'uye' => [
+                'id' => (int) $uye['id'],
+                'ad' => $uye['ad'],
+                'soyad' => $uye['soyad'],
+                'unvan' => $uye['unvan'] ?? 'Gayrimenkul Danışmanı',
+                'email' => $uye['email'],
+                'telefon' => $uye['telefon'],
+                'rol' => $uye['rol'] ?? 'danisman',
+                'aktif' => (bool) $uye['aktif'],
+                'created_at' => $uye['created_at'],
+            ],
+            'data' => $this->hydrateListings($rows, false),
+        ]);
+    }
+
     private function adminIlanlar(): void
     {
         $where = ['i.deleted_at IS NULL'];
@@ -2133,11 +2186,64 @@ class ApiApp
 
     private function setCorsHeaders(): void
     {
-        $origin = $_SERVER['HTTP_ORIGIN'] ?? '*';
-        header("Access-Control-Allow-Origin: {$origin}");
-        header('Access-Control-Allow-Credentials: true');
+        $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+        $host = $_SERVER['HTTP_HOST'] ?? '';
+        if ($origin !== '' && $host !== '' && str_contains($origin, $host)) {
+            header("Access-Control-Allow-Origin: {$origin}");
+            header('Access-Control-Allow-Credentials: true');
+        } elseif ($origin === '') {
+            header('Access-Control-Allow-Origin: *');
+        }
         header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
         header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, Accept');
+        header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: SAMEORIGIN');
+        header('Referrer-Policy: strict-origin-when-cross-origin');
+        header('Permissions-Policy: geolocation=(self), camera=(), microphone=()');
+    }
+
+    private function getClientIp(): string
+    {
+        $forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
+        if ($forwarded !== '') {
+            $parts = explode(',', $forwarded);
+            return trim($parts[0]);
+        }
+        return (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    }
+
+    private function checkRateLimit(string $bucket, int $maxHits, int $windowSeconds): bool
+    {
+        $ip = $this->getClientIp();
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'emlakport_rl';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+
+        $file = $dir . DIRECTORY_SEPARATOR . md5($bucket . '|' . $ip) . '.json';
+        $now = time();
+        $hits = [];
+
+        if (is_file($file)) {
+            $raw = @file_get_contents($file);
+            $decoded = json_decode($raw ?: '[]', true);
+            if (is_array($decoded)) {
+                $hits = array_values(array_filter($decoded, fn($ts) => is_int($ts) && ($now - $ts) < $windowSeconds));
+            }
+        }
+
+        if (count($hits) >= $maxHits) {
+            header('Retry-After: ' . $windowSeconds);
+            $this->json([
+                'basarili' => false,
+                'mesaj' => 'Çok fazla deneme yaptınız. Güvenlik için lütfen birkaç dakika sonra tekrar deneyin.',
+            ], 429);
+            return false;
+        }
+
+        $hits[] = $now;
+        @file_put_contents($file, json_encode($hits), LOCK_EX);
+        return true;
     }
 
     private function json(array $payload, int $status = 200): void

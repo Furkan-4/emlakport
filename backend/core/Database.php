@@ -20,10 +20,11 @@ class Database
         }
 
         $env = self::loadEnv();
-        $databaseUrl = getenv('DATABASE_URL') ?: ($env['DATABASE_URL'] ?? '');
-        $connection = strtolower((string) (getenv('DB_CONNECTION') ?: ($env['DB_CONNECTION'] ?? '')));
+        $databaseUrl = trim((string) (getenv('DATABASE_URL') ?: ($env['DATABASE_URL'] ?? '')));
+        $connection = strtolower(trim((string) (getenv('DB_CONNECTION') ?: ($env['DB_CONNECTION'] ?? ''))));
 
-        if ($connection === '' && $databaseUrl !== '') {
+        // DATABASE_URL tanımlıysa her zaman öncelik ver (yanlışlıkla sqlite kalsa bile)
+        if ($databaseUrl !== '') {
             if (str_starts_with($databaseUrl, 'postgres://') || str_starts_with($databaseUrl, 'postgresql://')) {
                 $connection = 'pgsql';
             } elseif (str_starts_with($databaseUrl, 'mysql://')) {
@@ -60,10 +61,12 @@ class Database
                     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                     PDO::ATTR_EMULATE_PREPARES => false,
+                    PDO::ATTR_TIMEOUT => 5,
                 ]);
                 self::$driver = 'pgsql';
                 self::initializePgsqlSchema(self::$pdo);
                 self::ensureDemoColumns(self::$pdo);
+                self::ensureIndexes(self::$pdo);
                 self::seedIfEmpty(self::$pdo);
                 return self::$pdo;
             } catch (PDOException $e) {
@@ -95,10 +98,12 @@ class Database
                     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                     PDO::ATTR_EMULATE_PREPARES => false,
+                    PDO::ATTR_TIMEOUT => 5,
                 ]);
                 self::$driver = 'mysql';
                 self::initializeMysqlSchema(self::$pdo);
                 self::ensureDemoColumns(self::$pdo);
+                self::ensureIndexes(self::$pdo);
                 self::seedIfEmpty(self::$pdo);
                 return self::$pdo;
             } catch (PDOException $e) {
@@ -127,6 +132,7 @@ class Database
 
         self::initializeSqliteSchema(self::$pdo);
         self::ensureDemoColumns(self::$pdo);
+        self::ensureIndexes(self::$pdo);
         self::seedIfEmpty(self::$pdo);
 
         return self::$pdo;
@@ -609,6 +615,38 @@ class Database
 
         $pdo->exec("UPDATE emlakciler SET is_demo = 1 WHERE email = 'elif@emlak.com'");
         $pdo->exec("UPDATE musteri_talepleri SET is_demo = 1 WHERE email IN ('murat.kaya@example.com', 'selin.aydin@example.com', 'kerem@example.com')");
+    }
+
+    private static function ensureIndexes(PDO $pdo): void
+    {
+        $indexes = [
+            ['idx_ilanlar_vitrin', 'ilanlar', 'aktif, deleted_at, one_cikan'],
+            ['idx_ilanlar_fiyat', 'ilanlar', 'fiyat'],
+            ['idx_ilanlar_demo', 'ilanlar', 'deleted_at, is_demo'],
+            ['idx_ilanlar_emlakci_demo', 'ilanlar', 'emlakci_id, deleted_at, is_demo'],
+            ['idx_tokens_emlakci', 'personal_access_tokens', 'emlakci_id'],
+            ['idx_talepler_ilan', 'musteri_talepleri', 'ilan_id'],
+            ['idx_resets_lookup', 'password_resets', 'email, used'],
+        ];
+
+        foreach ($indexes as [$name, $table, $cols]) {
+            try {
+                if (self::$driver === 'mysql') {
+                    $stmt = $pdo->prepare("
+                        SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
+                        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?
+                    ");
+                    $stmt->execute([$table, $name]);
+                    if ((int) $stmt->fetchColumn() === 0) {
+                        $pdo->exec("CREATE INDEX {$name} ON {$table} ({$cols})");
+                    }
+                } else {
+                    $pdo->exec("CREATE INDEX IF NOT EXISTS {$name} ON {$table} ({$cols})");
+                }
+            } catch (\Throwable $e) {
+                // İndeks zaten varsa sessizce geç
+            }
+        }
     }
 
     private static function seedIfEmpty(PDO $pdo): void

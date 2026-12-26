@@ -5,6 +5,3 @@ services:
     plan: free
     region: frankfurt
     healthCheckPath: /api/health
-    envVars:
-      - key: DB_CONNECTION
-        value: sqlite

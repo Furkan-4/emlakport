@@ -263,8 +263,13 @@
                 <td style="font-size:0.82rem; color:var(--gri-koyu);">#{{ u.id }}</td>
                 <td>
                   <div style="font-weight:700;">
-                    {{ u.ad }} {{ u.soyad }}
-                    <span v-if="u.id === authStore.emlakci?.id" style="font-size:0.75rem; color:var(--mavi);">(Siz)</span>
+                    <button
+                      type="button"
+                      @click="uyeIlanlariniAc(u)"
+                      style="background:none; border:none; padding:0; color:var(--mavi); font-weight:700; cursor:pointer; text-align:left;"
+                    >{{ u.ad }} {{ u.soyad }}</button>
+                    <span v-if="u.id === authStore.emlakci?.id" style="font-size:0.75rem; color:var(--gri-koyu);"> (Siz)</span>
+                    <span v-if="u.is_demo" style="font-size:0.7rem; background:#fff3e0; color:#b45309; padding:2px 6px; border-radius:4px; margin-left:4px;">Örnek</span>
                   </div>
                   <div style="font-size:0.78rem; color:var(--gri-koyu);">{{ u.unvan }}</div>
                 </td>
@@ -272,7 +277,13 @@
                   <div style="font-size:0.86rem;">{{ u.email }}</div>
                   <div style="font-size:0.78rem; color:var(--gri-koyu);">{{ u.telefon || '-' }}</div>
                 </td>
-                <td style="font-weight:700; text-align:center;">{{ u.ilan_sayisi }}</td>
+                <td style="font-weight:700; text-align:center;">
+                  <button
+                    type="button"
+                    class="btn btn--kucuk btn--birincil"
+                    @click="uyeIlanlariniAc(u)"
+                  >📋 {{ u.ilan_sayisi }} İlan</button>
+                </td>
                 <td>
                   <select
                     class="form-select"
@@ -315,6 +326,91 @@
         </div>
       </div>
     </div>
+
+    <!-- Üyenin Eklediği İlanlar Modalı -->
+    <div v-if="seciliUye" class="uye-modal-arkaplan" @click.self="seciliUye = null">
+      <div class="uye-modal">
+        <div class="uye-modal__baslik">
+          <div>
+            <h3 style="margin:0; color:var(--metin);">👤 {{ seciliUye.ad }} {{ seciliUye.soyad }} — Eklediği İlanlar</h3>
+            <p style="font-size:0.84rem; color:var(--gri-koyu); margin-top:2px;">
+              {{ seciliUye.email }} <span v-if="seciliUye.telefon">· {{ seciliUye.telefon }}</span>
+            </p>
+          </div>
+          <button type="button" class="btn btn--ikincil btn--kucuk" @click="seciliUye = null">✕ Kapat</button>
+        </div>
+
+        <div v-if="seciliUyeYukleniyor" class="yukleniyor" style="padding:36px;">
+          <div class="yukleniyor__spinner"></div>
+          <p>Üyenin ilanları yükleniyor...</p>
+        </div>
+
+        <div v-else-if="!seciliUyeIlanlari.length" class="bos-durum" style="padding:36px;">
+          <div class="bos-durum__ikon">📭</div>
+          <h3 class="bos-durum__baslik">Henüz İlan Eklememiş</h3>
+          <p class="bos-durum__metin" style="margin-bottom:0;">Bu üye henüz siteye herhangi bir ilan yüklememiş.</p>
+        </div>
+
+        <div v-else class="uye-modal__icerik">
+          <table class="tablo">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>İlan</th>
+                <th>Tür</th>
+                <th>Fiyat</th>
+                <th>Görüntülenme</th>
+                <th>Durum</th>
+                <th>İşlem</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="ilan in seciliUyeIlanlari" :key="ilan.id">
+                <td style="font-size:0.82rem; color:var(--gri-koyu);">#{{ ilan.id }}</td>
+                <td>
+                  <div style="display:flex; align-items:center; gap:10px;">
+                    <img
+                      v-if="ilan.kapak_foto?.url"
+                      :src="ilan.kapak_foto.url"
+                      alt=""
+                      style="width:46px; height:34px; object-fit:cover; border-radius:6px; flex-shrink:0;"
+                    />
+                    <div>
+                      <RouterLink :to="`/ilanlar/${ilan.id}`" target="_blank" style="color:var(--mavi); font-weight:600; display:block;">
+                        {{ truncate(ilan.baslik, 36) }}
+                        <span v-if="ilan.is_demo" style="font-size:0.7rem; background:#fff3e0; color:#b45309; padding:2px 6px; border-radius:4px; margin-left:4px;">Örnek</span>
+                      </RouterLink>
+                      <span style="font-size:0.78rem; color:var(--gri-koyu);">{{ ilan.ilce ? `${ilan.ilce}, ` : '' }}{{ ilan.sehir }}</span>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <span :class="['durum-etiketi', `durum-etiketi--${ilan.tur}`]">
+                    {{ ilan.tur === 'satilik' ? 'Satılık' : 'Kiralık' }}
+                  </span>
+                </td>
+                <td style="font-weight:700; color:var(--mavi); white-space:nowrap;">{{ formatFiyat(ilan.fiyat) }}</td>
+                <td>👁️ {{ ilan.goruntulenme || 0 }}</td>
+                <td>
+                  <button
+                    type="button"
+                    @click="modalIlanDurumToggle(ilan)"
+                    :class="['durum-etiketi', ilan.aktif ? 'durum-etiketi--aktif' : 'durum-etiketi--pasif']"
+                    style="border:none; cursor:pointer;"
+                  >{{ ilan.aktif ? 'Aktif' : 'Pasif' }}</button>
+                </td>
+                <td>
+                  <div class="islem-butonlari">
+                    <RouterLink :to="`/panel/ilanlar/${ilan.id}/duzenle`" class="btn btn--kucuk btn--ikincil">✏️ Düzenle</RouterLink>
+                    <button type="button" class="btn btn--kucuk btn--tehlike" @click="modalIlanSil(ilan.id)">🗑️ Sil</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
   </PanelLayout>
 </template>
 
@@ -339,6 +435,10 @@ const ilanFiltre = reactive({ q: '', tur: '', aktif: '', tip: 'gercek' })
 const uyeYukleniyor = ref(true)
 const uyeler = ref([])
 const uyeAra = ref('')
+
+const seciliUye = ref(null)
+const seciliUyeYukleniyor = ref(false)
+const seciliUyeIlanlari = ref([])
 
 const filtrelenmisUyeler = computed(() => {
   const q = uyeAra.value.trim().toLowerCase()
@@ -456,6 +556,44 @@ async function rolDegistir(u, yeniRol) {
   }
 }
 
+async function uyeIlanlariniAc(u) {
+  seciliUye.value = u
+  seciliUyeIlanlari.value = []
+  seciliUyeYukleniyor.value = true
+  try {
+    const res = await api.get(`/admin/kullanicilar/${u.id}/ilanlar`)
+    seciliUye.value = res.data?.uye || u
+    seciliUyeIlanlari.value = res.data?.data || []
+  } catch (_) {
+    toast?.('Üyenin ilanları yüklenemedi.', 'hata')
+  } finally {
+    seciliUyeYukleniyor.value = false
+  }
+}
+
+async function modalIlanDurumToggle(ilan) {
+  try {
+    const res = await ilanStore.durumDegistir(ilan.id)
+    ilan.aktif = res.aktif
+    toast?.(res.mesaj, 'basarili')
+    ozetYukle()
+  } catch (_) {
+    toast?.('Durum değiştirilemedi.', 'hata')
+  }
+}
+
+async function modalIlanSil(id) {
+  if (!confirm('Bu ilanı silmek istediğinizden emin misiniz?')) return
+  try {
+    await ilanStore.ilanSil(id)
+    seciliUyeIlanlari.value = seciliUyeIlanlari.value.filter(i => i.id !== id)
+    toast?.('İlan silindi.', 'basarili')
+    tumunuYukle()
+  } catch (_) {
+    toast?.('Silme başarısız.', 'hata')
+  }
+}
+
 async function uyeSil(u) {
   if (!confirm(`"${u.ad} ${u.soyad}" adlı üyeyi ve tüm ilanlarını silmek istediğinize emin misiniz?`)) return
   try {
@@ -541,5 +679,43 @@ onMounted(tumunuYukle)
   .admin-filtre-satir {
     grid-template-columns: 1fr;
   }
+}
+
+.uye-modal-arkaplan {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.uye-modal {
+  background: var(--beyaz);
+  width: 100%;
+  max-width: 980px;
+  max-height: 88vh;
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.uye-modal__baslik {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--gri-acik);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.uye-modal__icerik {
+  overflow: auto;
+  flex: 1;
 }
 </style>

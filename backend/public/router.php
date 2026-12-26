@@ -130,6 +130,13 @@ if ($distDir) {
             'woff' => 'font/woff',
         ];
         header('Content-Type: ' . ($mimeTypes[$ext] ?? 'application/octet-stream'));
+        if (str_starts_with($requested, 'assets/')) {
+            header('Cache-Control: public, max-age=31536000, immutable');
+        } elseif ($requested === 'index.html') {
+            header('Cache-Control: no-cache, must-revalidate');
+        } else {
+            header('Cache-Control: public, max-age=3600');
+        }
         readfile($staticFile);
         exit;
     }
@@ -214,6 +221,10 @@ if ($distDir) {
         }
 
         header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-cache, must-revalidate');
+        header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: SAMEORIGIN');
+        header('Referrer-Policy: strict-origin-when-cross-origin');
         echo $html;
         exit;
     }
